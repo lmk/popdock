@@ -198,7 +198,7 @@ func showMessage(title, text string) {
 }
 
 func showError(text string) {
-	pMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16p(text))), uintptr(unsafe.Pointer(utf16p("TaskDrawer"))), mbOK|mbIconError)
+	pMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16p(text))), uintptr(unsafe.Pointer(utf16p("PopDock"))), mbOK|mbIconError)
 }
 
 // ---- 팝업 상태 -----------------------------------------------------------
@@ -653,7 +653,7 @@ func runPopup(cfg *Config, g *Group, onClosed func()) error {
 
 	hInst, _, _ := pGetModuleHandleW.Call(0)
 	cursor, _, _ := pLoadCursorW.Call(0, idcArrow)
-	className := utf16p("TaskDrawerPopup")
+	className := utf16p("PopDockPopup")
 	wc := wndClassEx{
 		Size:      uint32(unsafe.Sizeof(wndClassEx{})),
 		Style:     csDropShadow,
@@ -668,7 +668,7 @@ func runPopup(cfg *Config, g *Group, onClosed func()) error {
 
 	x, y, w, h := p.layout()
 	hwnd, _, err := pCreateWindowExW.Call(wsExToolWindow|wsExTopmost,
-		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(utf16p("TaskDrawer"))),
+		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(utf16p("PopDock"))),
 		wsPopup, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, hInst, 0)
 	if hwnd == 0 {
 		return fmt.Errorf("창 생성 실패: %v", err)

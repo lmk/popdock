@@ -30,16 +30,16 @@ type Config struct {
 }
 
 // ConfigPath 는 설정 파일 경로를 돌려줍니다.
-// 환경변수 TASKDRAWER_CONFIG 가 있으면 그것을 우선합니다.
+// 환경변수 POPDOCK_CONFIG 가 있으면 그것을 우선합니다.
 func ConfigPath() (string, error) {
-	if p := os.Getenv("TASKDRAWER_CONFIG"); p != "" {
+	if p := os.Getenv("POPDOCK_CONFIG"); p != "" {
 		return p, nil
 	}
 	dir, err := os.UserConfigDir() // Windows: %APPDATA%
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "TaskDrawer", "config.json"), nil
+	return filepath.Join(dir, "PopDock", "config.json"), nil
 }
 
 // LoadConfig 는 설정을 읽습니다. 파일이 없으면 빈 설정을 돌려줍니다.

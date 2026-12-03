@@ -1,11 +1,11 @@
-# TaskDrawer (가칭)
+# PopDock
 
 작업표시줄에 고정한 아이콘을 누르면 그 위로 **세로 메뉴(앱 목록)** 가 열리는 윈도우용 런처입니다.
 Go 로 작성한 단일 exe(약 2.5MB)이며 런타임 설치가 필요 없습니다.
 
 ## 사용법
 
-1. `taskdrawer.exe --make-shortcut 게임` 실행 → `%APPDATA%\TaskDrawer\shortcuts\게임.lnk` 생성
+1. `popdock.exe --make-shortcut 게임` 실행 → `%APPDATA%\PopDock\shortcuts\게임.lnk` 생성
 2. 그 `.lnk` 를 작업표시줄로 끌어다 놓아 고정
 3. 고정한 아이콘 클릭 → 팝업 표시
    - 파일(.exe, .lnk, 폴더 등)을 팝업으로 **끌어다 놓으면** 항목 추가
@@ -15,15 +15,15 @@ Go 로 작성한 단일 exe(약 2.5MB)이며 런타임 설치가 필요 없습�
 
 그룹을 더 만들려면 `--make-shortcut 업무` 처럼 이름만 바꿔 다시 실행하면 됩니다.
 
-설정 파일: `%APPDATA%\TaskDrawer\config.json` (환경변수 `TASKDRAWER_CONFIG` 로 경로 변경 가능)
+설정 파일: `%APPDATA%\PopDock\config.json` (환경변수 `POPDOCK_CONFIG` 로 경로 변경 가능)
 
 ## 빌드
 
 ```
-./build.sh        # dist/taskdrawer.exe (Go 1.22+, 어느 OS에서든 가능)
+./build.sh        # dist/popdock.exe (Go 1.22+, 어느 OS에서든 가능)
 ```
 
-Go 가 없다면 GitHub Actions(`build` 워크플로)가 만든 `taskdrawer-windows` 아티팩트를 받으면 됩니다.
+Go 가 없다면 GitHub Actions(`build` 워크플로)가 만든 `popdock-windows` 아티팩트를 받으면 됩니다.
 
 ## 알려진 한계 / 확인 필요
 
