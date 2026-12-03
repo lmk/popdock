@@ -20,7 +20,9 @@ Go 로 작성한 단일 exe(약 2.5MB)이며 런타임 설치가 필요 없습�
 ## 빌드
 
 ```
-./build.sh        # dist/popdock.exe (Go 1.22+, 어느 OS에서든 가능)
+./build.sh        # 리눅스/맥/Git Bash
+build.bat         # 윈도우 (cmd 더블클릭 가능)
+# 결과: dist/popdock.exe (Go 1.22+ 필요)
 ```
 
 Go 가 없다면 GitHub Actions(`build` 워크플로)가 만든 `popdock-windows` 아티팩트를 받으면 됩니다.
