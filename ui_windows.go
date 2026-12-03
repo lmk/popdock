@@ -24,6 +24,7 @@ var (
 	shell32  = windows.NewLazySystemDLL("shell32.dll")
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
+	comdlg32 = windows.NewLazySystemDLL("comdlg32.dll")
 
 	pRegisterClassExW       = user32.NewProc("RegisterClassExW")
 	pCreateWindowExW        = user32.NewProc("CreateWindowExW")
@@ -75,6 +76,7 @@ var (
 	pShellExecuteW          = shell32.NewProc("ShellExecuteW")
 	pDragAcceptFiles        = shell32.NewProc("DragAcceptFiles")
 	pDragQueryFileW         = shell32.NewProc("DragQueryFileW")
+	pGetOpenFileNameW       = comdlg32.NewProc("GetOpenFileNameW")
 	pDragFinish             = shell32.NewProc("DragFinish")
 	pGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
 	pDwmSetWindowAttribute  = dwmapi.NewProc("DwmSetWindowAttribute")
@@ -215,7 +217,8 @@ type popup struct {
 	top      int // 스크롤: 맨 위에 보이는 항목 인덱스
 	maxRows  int
 	tracking bool
-	menuOpen bool
+	menuOpen bool // 메뉴/대화상자가 떠 있는 동안은 포커스를 잃어도 닫지 않음
+	pinned   bool // 고정 모드: 포커스를 잃어도 닫지 않음 (Esc 로만 닫힘)
 	start    time.Time
 
 	icons map[string]uintptr
@@ -362,7 +365,7 @@ func (p *popup) paint(hdc uintptr) {
 	if len(p.group.Items) == 0 {
 		pSetTextColor.Call(mdc, rgb(150, 150, 150))
 		tr := rect{int32(p.pad() + p.s(10)), int32(p.pad()), rc.Right - int32(p.s(10)), int32(p.pad() + p.itemH())}
-		txt := utf16p("파일을 여기로 끌어다 놓으세요")
+		txt := utf16p("우클릭 → 파일 추가 (또는 끌어다 놓기)")
 		pDrawTextW.Call(mdc, uintptr(unsafe.Pointer(txt)), ^uintptr(0), uintptr(unsafe.Pointer(&tr)), dtFlags)
 	}
 
@@ -442,12 +445,20 @@ func (p *popup) save() {
 
 func (p *popup) addFiles(hdrop uintptr) {
 	n, _, _ := pDragQueryFileW.Call(hdrop, 0xFFFFFFFF, 0, 0)
-	added := false
+	var paths []string
 	for i := uintptr(0); i < n; i++ {
 		l, _, _ := pDragQueryFileW.Call(hdrop, i, 0, 0)
 		buf := make([]uint16, l+1)
 		pDragQueryFileW.Call(hdrop, i, uintptr(unsafe.Pointer(&buf[0])), l+1)
-		path := windows.UTF16ToString(buf)
+		paths = append(paths, windows.UTF16ToString(buf))
+	}
+	pDragFinish.Call(hdrop)
+	p.addPaths(paths)
+}
+
+func (p *popup) addPaths(paths []string) {
+	added := false
+	for _, path := range paths {
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		if name == "" {
 			name = path
@@ -456,12 +467,82 @@ func (p *popup) addFiles(hdrop uintptr) {
 			added = true
 		}
 	}
-	pDragFinish.Call(hdrop)
 	if added {
 		p.save()
-		p.top = len(p.group.Items) // relayout 에서 범위 보정
+		p.top = len(p.group.Items) // layout 에서 범위 보정
 		p.relayout()
 	}
+}
+
+type openFileName struct {
+	StructSize    uint32
+	Owner         uintptr
+	Instance      uintptr
+	Filter        *uint16
+	CustomFilter  *uint16
+	MaxCustFilter uint32
+	FilterIndex   uint32
+	File          *uint16
+	MaxFile       uint32
+	FileTitle     *uint16
+	MaxFileTitle  uint32
+	InitialDir    *uint16
+	Title         *uint16
+	Flags         uint32
+	FileOffset    uint16
+	FileExtension uint16
+	DefExt        *uint16
+	CustData      uintptr
+	FnHook        uintptr
+	TemplateName  *uint16
+	PvReserved    uintptr
+	DwReserved    uint32
+	FlagsEx       uint32
+}
+
+// pickFiles 는 파일 선택 대화상자(다중 선택)를 띄웁니다. .lnk 는 대상으로 풀지 않고 그대로 돌려줍니다.
+func (p *popup) pickFiles() []string {
+	buf := make([]uint16, 65536)
+	filter, _ := windows.UTF16FromString("모든 파일 (*.*)\x00*.*\x00")
+	filter = append(filter, 0) // 이중 NUL 종료
+	ofn := openFileName{
+		Owner:       p.hwnd,
+		Filter:      &filter[0],
+		FilterIndex: 1,
+		File:        &buf[0],
+		MaxFile:     uint32(len(buf)),
+		Title:       utf16p("PopDock에 추가할 파일 선택"),
+		// EXPLORER | ALLOWMULTISELECT | FILEMUSTEXIST | PATHMUSTEXIST | NODEREFERENCELINKS | HIDEREADONLY
+		Flags: 0x80000 | 0x200 | 0x1000 | 0x800 | 0x100000 | 0x4,
+	}
+	ofn.StructSize = uint32(unsafe.Sizeof(ofn))
+	p.menuOpen = true
+	r, _, _ := pGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	p.menuOpen = false
+	pSetForegroundWindow.Call(p.hwnd)
+	if r == 0 {
+		return nil
+	}
+	// 결과: "경로\0" 형태(단일) 또는 "폴더\0파일1\0파일2\0\0"(다중)
+	var parts []string
+	start := 0
+	for i := 0; i < len(buf); i++ {
+		if buf[i] == 0 {
+			if i == start {
+				break
+			}
+			parts = append(parts, windows.UTF16ToString(buf[start:i]))
+			start = i + 1
+		}
+	}
+	if len(parts) <= 1 {
+		return parts
+	}
+	var out []string
+	for _, f := range parts[1:] {
+		out = append(out, filepath.Join(parts[0], f))
+	}
+	return out
 }
 
 func (p *popup) contextMenu(idx int) {
@@ -472,6 +553,9 @@ func (p *popup) contextMenu(idx int) {
 		cmdUp     = 2
 		cmdDown   = 3
 		cmdEdit   = 4
+		cmdAdd    = 5
+		cmdPin    = 6
+		cmdClose  = 7
 	)
 	add := func(flags uintptr, id uintptr, text string) {
 		pAppendMenuW.Call(menu, flags, id, uintptr(unsafe.Pointer(utf16p(text))))
@@ -489,7 +573,14 @@ func (p *popup) contextMenu(idx int) {
 		add(downFlag, cmdDown, "아래로 이동")
 		pAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	}
+	add(mfString, cmdAdd, "파일 추가...")
+	pinFlag := uintptr(mfString)
+	if p.pinned {
+		pinFlag |= 0x8 // MF_CHECKED
+	}
+	add(pinFlag, cmdPin, "고정 모드 (포커스를 잃어도 유지)")
 	add(mfString, cmdEdit, "설정 파일 편집(메모장)")
+	add(mfString, cmdClose, "닫기 (Esc)")
 
 	var pt point
 	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -508,6 +599,15 @@ func (p *popup) contextMenu(idx int) {
 		p.hover = p.group.MoveItem(idx, -1)
 	case cmdDown:
 		p.hover = p.group.MoveItem(idx, 1)
+	case cmdAdd:
+		p.addPaths(p.pickFiles())
+		return
+	case cmdPin:
+		p.pinned = !p.pinned
+		return
+	case cmdClose:
+		p.close()
+		return
 	case cmdEdit:
 		p.save() // 파일이 없을 수도 있으니 먼저 만들어 둡니다.
 		exec.Command("notepad.exe", p.cfg.path).Start()
@@ -541,14 +641,14 @@ func wndProc(hwnd, m, wp, lp uintptr) uintptr {
 		pEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		return 0
 	case wmActivate:
-		if loword(wp) == 0 && !p.menuOpen { // WA_INACTIVE
+		if loword(wp) == 0 && !p.menuOpen && !p.pinned { // WA_INACTIVE
 			p.close()
 		}
 		return 0
 	case wmTimer:
 		// SetForegroundWindow 가 거부되어 활성화되지 못한 경우의 안전장치.
 		fg, _, _ := pGetForegroundWindow.Call()
-		if !p.menuOpen && fg != hwnd && time.Since(p.start) > 1500*time.Millisecond {
+		if !p.menuOpen && !p.pinned && fg != hwnd && time.Since(p.start) > 1500*time.Millisecond {
 			p.close()
 		}
 		return 0
