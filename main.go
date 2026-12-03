@@ -4,6 +4,7 @@
 //
 //	popdock.exe --group 게임          해당 그룹의 팝업을 띄웁니다.
 //	popdock.exe --make-shortcut 게임  작업표시줄에 고정할 .lnk 를 만듭니다.
+//	popdock.exe --about               프로그램 소개(버전, GitHub 주소)를 보여 줍니다.
 package main
 
 import (
@@ -22,46 +23,57 @@ import (
 //go:embed assets/game.ico
 var gameIcon []byte
 
-const usage = `사용법:
-  popdock.exe --group <그룹이름>
-  popdock.exe --make-shortcut <그룹이름> [--icon game|<.ico 경로>]`
-
 func main() {
+	SetLang(ResolveLang("")) // 설정을 읽기 전까지는 시스템 언어
+
+	cfgPath, pathErr := ConfigPath()
+	var cfg *Config
+	var cfgErr error
+	if pathErr == nil {
+		if cfg, cfgErr = LoadConfig(cfgPath); cfgErr == nil {
+			SetLang(ResolveLang(cfg.Language))
+		}
+	}
+
 	fs := flag.NewFlagSet("popdock", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	group := fs.String("group", "", "")
 	mk := fs.String("make-shortcut", "", "")
 	icon := fs.String("icon", "", "")
+	about := fs.Bool("about", false, "")
+	ver := fs.Bool("version", false, "")
 	if err := fs.Parse(os.Args[1:]); err != nil {
-		showMessage("PopDock", usage)
+		showMessage(appName, T("usage"))
 		os.Exit(2)
 	}
 
-	cfgPath, err := ConfigPath()
-	if err != nil {
-		showMessage("PopDock", "설정 경로를 알 수 없습니다: "+err.Error())
+	if *about || *ver {
+		showMessage(T("about_title"), aboutText(false))
+		return
+	}
+
+	if pathErr != nil {
+		showMessage(appName, T("err_config_path", pathErr.Error()))
 		os.Exit(1)
 	}
 
 	if *mk != "" {
 		iconPath, err := resolveIcon(*mk, *icon, filepath.Dir(cfgPath))
 		if err != nil {
-			showMessage("PopDock", "아이콘 준비 실패: "+err.Error())
+			showMessage(appName, T("err_icon_prepare", err.Error()))
 			os.Exit(1)
 		}
 		lnk, err := makeShortcut(*mk, filepath.Dir(cfgPath), iconPath)
 		if err != nil {
-			showMessage("PopDock", "바로가기 생성 실패: "+err.Error())
+			showMessage(appName, T("err_shortcut", err.Error()))
 			os.Exit(1)
 		}
-		showMessage("PopDock", "바로가기를 만들었습니다.\n\n"+lnk+
-			"\n\n이 파일을 작업표시줄로 끌어다 놓아 고정하세요.")
+		showMessage(appName, T("shortcut_created", lnk))
 		return
 	}
 
-	cfg, err := LoadConfig(cfgPath)
-	if err != nil {
-		showMessage("PopDock", "설정 파일을 읽을 수 없습니다:\n"+cfgPath+"\n\n"+err.Error())
+	if cfgErr != nil {
+		showMessage(appName, T("err_config_read", cfgPath, cfgErr.Error()))
 		os.Exit(1)
 	}
 
@@ -70,7 +82,7 @@ func main() {
 		if len(cfg.Groups) > 0 {
 			name = cfg.Groups[0].Name
 		} else {
-			name = "기본"
+			name = T("default_group")
 		}
 	}
 
@@ -82,7 +94,7 @@ func main() {
 
 	gi := cfg.EnsureGroup(name)
 	if err := runPopup(cfg, &cfg.Groups[gi], func() { markClosed(name) }); err != nil {
-		showMessage("PopDock", err.Error())
+		showMessage(appName, err.Error())
 		os.Exit(1)
 	}
 }

@@ -24,7 +24,9 @@ type Group struct {
 
 // Config 는 config.json 전체입니다.
 type Config struct {
-	Groups []Group `json:"groups"`
+	// Language 는 "auto"(기본, 시스템 언어), "ko", "en" 등 locales/ 에 있는 코드입니다.
+	Language string  `json:"language,omitempty"`
+	Groups   []Group `json:"groups"`
 
 	path string
 }

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -79,6 +80,7 @@ var (
 	pGetOpenFileNameW       = comdlg32.NewProc("GetOpenFileNameW")
 	pDragFinish             = shell32.NewProc("DragFinish")
 	pGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
+	pGetUserDefaultLocale   = kernel32.NewProc("GetUserDefaultLocaleName")
 	pDwmSetWindowAttribute  = dwmapi.NewProc("DwmSetWindowAttribute")
 )
 
@@ -119,6 +121,8 @@ const (
 	mfString         = 0x0
 	mfSeparator      = 0x800
 	mfGrayed         = 0x1
+	mfChecked        = 0x8
+	mfPopup          = 0x10
 	monitorNearest   = 2
 	vkEscape         = 0x1B
 	vkReturn         = 0x0D
@@ -126,6 +130,8 @@ const (
 	vkDown           = 0x28
 	timerClose       = 1
 	mbOK             = 0x0
+	mbYesNo          = 0x4
+	idYes            = 6
 	mbIconInfo       = 0x40
 	mbIconError      = 0x10
 )
@@ -200,7 +206,17 @@ func showMessage(title, text string) {
 }
 
 func showError(text string) {
-	pMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16p(text))), uintptr(unsafe.Pointer(utf16p("PopDock"))), mbOK|mbIconError)
+	pMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16p(text))), uintptr(unsafe.Pointer(utf16p(appName))), mbOK|mbIconError)
+}
+
+// detectSystemLang 은 Windows 사용자 로캘(예: "ko-KR", "en-US")을 돌려줍니다.
+func detectSystemLang() string {
+	buf := make([]uint16, 85) // LOCALE_NAME_MAX_LENGTH
+	n, _, _ := pGetUserDefaultLocale.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(buf)
 }
 
 // ---- 팝업 상태 -----------------------------------------------------------
@@ -365,7 +381,7 @@ func (p *popup) paint(hdc uintptr) {
 	if len(p.group.Items) == 0 {
 		pSetTextColor.Call(mdc, rgb(150, 150, 150))
 		tr := rect{int32(p.pad() + p.s(10)), int32(p.pad()), rc.Right - int32(p.s(10)), int32(p.pad() + p.itemH())}
-		txt := utf16p("우클릭 → 파일 추가 (또는 끌어다 놓기)")
+		txt := utf16p(T("empty_hint"))
 		pDrawTextW.Call(mdc, uintptr(unsafe.Pointer(txt)), ^uintptr(0), uintptr(unsafe.Pointer(&tr)), dtFlags)
 	}
 
@@ -431,7 +447,7 @@ func (p *popup) launch(i int) {
 	r, _, _ := pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16p("open"))),
 		uintptr(unsafe.Pointer(utf16p(it.Path))), args, dirP, swShowNormal)
 	if r <= 32 {
-		showError(fmt.Sprintf("실행하지 못했습니다:\n%s", it.Path))
+		showError(T("err_launch", it.Path))
 		return
 	}
 	p.close()
@@ -439,7 +455,7 @@ func (p *popup) launch(i int) {
 
 func (p *popup) save() {
 	if err := p.cfg.Save(); err != nil {
-		showError("설정을 저장하지 못했습니다:\n" + err.Error())
+		showError(T("err_save", err.Error()))
 	}
 }
 
@@ -503,15 +519,18 @@ type openFileName struct {
 // pickFiles 는 파일 선택 대화상자(다중 선택)를 띄웁니다. .lnk 는 대상으로 풀지 않고 그대로 돌려줍니다.
 func (p *popup) pickFiles() []string {
 	buf := make([]uint16, 65536)
-	filter, _ := windows.UTF16FromString("모든 파일 (*.*)\x00*.*\x00")
-	filter = append(filter, 0) // 이중 NUL 종료
+	// 필터 형식: "표시 이름\0패턴\0\0". UTF16FromString 은 문자열 안의 NUL 을 허용하지 않으므로
+	// 조각마다 변환(각각 NUL 로 끝남)한 뒤 이어 붙이고, 마지막에 NUL 을 하나 더 붙입니다.
+	label, _ := windows.UTF16FromString(T("filter_all"))
+	pattern, _ := windows.UTF16FromString("*.*")
+	filter := append(append(label, pattern...), 0)
 	ofn := openFileName{
 		Owner:       p.hwnd,
 		Filter:      &filter[0],
 		FilterIndex: 1,
 		File:        &buf[0],
 		MaxFile:     uint32(len(buf)),
-		Title:       utf16p("PopDock에 추가할 파일 선택"),
+		Title:       utf16p(T("pick_title")),
 		// EXPLORER | ALLOWMULTISELECT | FILEMUSTEXIST | PATHMUSTEXIST | NODEREFERENCELINKS | HIDEREADONLY
 		Flags: 0x80000 | 0x200 | 0x1000 | 0x800 | 0x100000 | 0x4,
 	}
@@ -545,23 +564,50 @@ func (p *popup) pickFiles() []string {
 	return out
 }
 
+// setLanguage 는 표시 언어를 바꾸고 설정에 저장합니다. setting 은 "auto" 또는 언어 코드입니다.
+func (p *popup) setLanguage(setting string) {
+	p.cfg.Language = setting
+	SetLang(ResolveLang(setting))
+	p.save()
+	p.relayout()
+}
+
+// showAbout 은 프로그램 소개(이름, 버전, GitHub 주소)를 보여 주고, "예"를 누르면 GitHub 를 엽니다.
+func (p *popup) showAbout() {
+	p.menuOpen = true
+	r, _, _ := pMessageBoxW.Call(p.hwnd,
+		uintptr(unsafe.Pointer(utf16p(aboutText(true)))),
+		uintptr(unsafe.Pointer(utf16p(T("about_title")))),
+		mbYesNo|mbIconInfo)
+	p.menuOpen = false
+	pSetForegroundWindow.Call(p.hwnd)
+	if r == idYes {
+		pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16p("open"))),
+			uintptr(unsafe.Pointer(utf16p(repoURL))), 0, 0, swShowNormal)
+	}
+}
+
 func (p *popup) contextMenu(idx int) {
 	menu, _, _ := pCreatePopupMenu.Call()
-	defer pDestroyMenu.Call(menu)
+	defer pDestroyMenu.Call(menu) // 서브메뉴도 함께 파괴됩니다.
 	const (
-		cmdRemove = 1
-		cmdUp     = 2
-		cmdDown   = 3
-		cmdEdit   = 4
-		cmdAdd    = 5
-		cmdPin    = 6
-		cmdClose  = 7
+		cmdRemove   = 1
+		cmdUp       = 2
+		cmdDown     = 3
+		cmdEdit     = 4
+		cmdAdd      = 5
+		cmdPin      = 6
+		cmdClose    = 7
+		cmdAbout    = 8
+		cmdLangAuto = 9
+		cmdLangBase = 100 // cmdLangBase + i : langCodes[i]
 	)
-	add := func(flags uintptr, id uintptr, text string) {
-		pAppendMenuW.Call(menu, flags, id, uintptr(unsafe.Pointer(utf16p(text))))
+	addTo := func(m uintptr, flags uintptr, id uintptr, text string) {
+		pAppendMenuW.Call(m, flags, id, uintptr(unsafe.Pointer(utf16p(text))))
 	}
+	add := func(flags uintptr, id uintptr, text string) { addTo(menu, flags, id, text) }
 	if idx >= 0 {
-		add(mfString, cmdRemove, "목록에서 삭제")
+		add(mfString, cmdRemove, T("menu_remove"))
 		upFlag, downFlag := uintptr(mfString), uintptr(mfString)
 		if idx == 0 {
 			upFlag |= mfGrayed
@@ -569,18 +615,38 @@ func (p *popup) contextMenu(idx int) {
 		if idx == len(p.group.Items)-1 {
 			downFlag |= mfGrayed
 		}
-		add(upFlag, cmdUp, "위로 이동")
-		add(downFlag, cmdDown, "아래로 이동")
+		add(upFlag, cmdUp, T("menu_up"))
+		add(downFlag, cmdDown, T("menu_down"))
 		pAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	}
-	add(mfString, cmdAdd, "파일 추가...")
+	add(mfString, cmdAdd, T("menu_add"))
 	pinFlag := uintptr(mfString)
 	if p.pinned {
-		pinFlag |= 0x8 // MF_CHECKED
+		pinFlag |= mfChecked
 	}
-	add(pinFlag, cmdPin, "고정 모드 (포커스를 잃어도 유지)")
-	add(mfString, cmdEdit, "설정 파일 편집(메모장)")
-	add(mfString, cmdClose, "닫기 (Esc)")
+	add(pinFlag, cmdPin, T("menu_pin"))
+	add(mfString, cmdEdit, T("menu_edit"))
+	pAppendMenuW.Call(menu, mfSeparator, 0, 0)
+
+	// 언어 서브메뉴: 자동 + locales/ 에 있는 모든 언어
+	sub, _, _ := pCreatePopupMenu.Call()
+	chosen := normalizeLang(p.cfg.Language) // "" 이면 자동
+	autoFlag := uintptr(mfString)
+	if chosen == "" {
+		autoFlag |= mfChecked
+	}
+	addTo(sub, autoFlag, cmdLangAuto, T("menu_lang_auto"))
+	for i, code := range langCodes {
+		f := uintptr(mfString)
+		if code == chosen {
+			f |= mfChecked
+		}
+		addTo(sub, f, uintptr(cmdLangBase+i), langName(code))
+	}
+	addTo(menu, mfPopup, sub, T("menu_language"))
+
+	add(mfString, cmdAbout, T("menu_about"))
+	add(mfString, cmdClose, T("menu_close"))
 
 	var pt point
 	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -591,24 +657,33 @@ func (p *popup) contextMenu(idx int) {
 	p.menuOpen = false
 	pPostMessageW.Call(p.hwnd, wmNull, 0, 0)
 
-	switch cmd {
-	case cmdRemove:
+	switch {
+	case cmd == cmdRemove:
 		p.group.RemoveItem(idx)
 		p.hover = -1
-	case cmdUp:
+	case cmd == cmdUp:
 		p.hover = p.group.MoveItem(idx, -1)
-	case cmdDown:
+	case cmd == cmdDown:
 		p.hover = p.group.MoveItem(idx, 1)
-	case cmdAdd:
+	case cmd == cmdAdd:
 		p.addPaths(p.pickFiles())
 		return
-	case cmdPin:
+	case cmd == cmdPin:
 		p.pinned = !p.pinned
 		return
-	case cmdClose:
+	case cmd == cmdClose:
 		p.close()
 		return
-	case cmdEdit:
+	case cmd == cmdAbout:
+		p.showAbout()
+		return
+	case cmd == cmdLangAuto:
+		p.setLanguage(langAuto)
+		return
+	case cmd >= cmdLangBase && int(cmd)-cmdLangBase < len(langCodes):
+		p.setLanguage(langCodes[int(cmd)-cmdLangBase])
+		return
+	case cmd == cmdEdit:
 		p.save() // 파일이 없을 수도 있으니 먼저 만들어 둡니다.
 		exec.Command("notepad.exe", p.cfg.path).Start()
 		p.close()
@@ -763,7 +838,7 @@ func runPopup(cfg *Config, g *Group, onClosed func()) error {
 		ClassName: className,
 	}
 	if r, _, err := pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
-		return fmt.Errorf("창 클래스 등록 실패: %v", err)
+		return fmt.Errorf(T("err_class"), err)
 	}
 
 	x, y, w, h := p.layout()
@@ -771,7 +846,7 @@ func runPopup(cfg *Config, g *Group, onClosed func()) error {
 		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(utf16p("PopDock"))),
 		wsPopup, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, hInst, 0)
 	if hwnd == 0 {
-		return fmt.Errorf("창 생성 실패: %v", err)
+		return fmt.Errorf(T("err_window"), err)
 	}
 	p.hwnd = hwnd
 
@@ -804,7 +879,7 @@ func makeShortcut(group, cfgDir, iconPath string) (string, error) {
 	}
 	group = strings.NewReplacer(`"`, "", "'", "", `\`, "", "/", "", ":", "", "*", "", "?", "", "<", "", ">", "", "|", "").Replace(group)
 	if strings.TrimSpace(group) == "" {
-		return "", fmt.Errorf("그룹 이름이 비어 있습니다")
+		return "", errors.New(T("err_group_empty"))
 	}
 	dir := filepath.Join(cfgDir, "shortcuts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

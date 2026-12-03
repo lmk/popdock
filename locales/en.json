@@ -1,0 +1,42 @@
+{
+  "_name": "English",
+
+  "usage": "Usage:\n  popdock.exe --group <group name>\n  popdock.exe --make-shortcut <group name> [--icon game|<.ico path>]\n  popdock.exe --about",
+
+  "default_group": "Default",
+  "empty_hint": "Right-click → Add files (or drag & drop)",
+
+  "menu_remove": "Remove from list",
+  "menu_up": "Move up",
+  "menu_down": "Move down",
+  "menu_add": "Add files...",
+  "menu_pin": "Pin mode (stay open when focus is lost)",
+  "menu_edit": "Edit config file (Notepad)",
+  "menu_language": "Language",
+  "menu_lang_auto": "Auto (system language)",
+  "menu_about": "About PopDock...",
+  "menu_close": "Close (Esc)",
+
+  "filter_all": "All files (*.*)",
+  "pick_title": "Select files to add to PopDock",
+
+  "about_title": "About PopDock",
+  "about_description": "A Windows launcher: click an icon pinned to the taskbar and a vertical menu (app list) opens right above it.",
+  "about_version": "Version: %s",
+  "about_github": "GitHub: %s",
+  "about_open_prompt": "Open the GitHub page?",
+
+  "shortcut_created": "Shortcut created.\n\n%s\n\nDrag this file onto the taskbar to pin it.",
+
+  "err_config_path": "Cannot determine the config path: %s",
+  "err_config_read": "Cannot read the config file:\n%s\n\n%s",
+  "err_icon_prepare": "Failed to prepare the icon: %s",
+  "err_shortcut": "Failed to create the shortcut: %s",
+  "err_group_empty": "The group name is empty",
+  "err_launch": "Failed to launch:\n%s",
+  "err_save": "Failed to save the settings:\n%s",
+  "err_class": "Failed to register the window class: %v",
+  "err_window": "Failed to create the window: %v",
+  "err_windows_only": "PopDock runs on Windows only",
+  "err_windows_only_short": "Supported on Windows only"
+}
