@@ -797,7 +797,7 @@ func runPopup(cfg *Config, g *Group, onClosed func()) error {
 }
 
 // makeShortcut 은 "--group <이름>" 으로 자신을 실행하는 .lnk 를 만듭니다.
-func makeShortcut(group, cfgDir string) (string, error) {
+func makeShortcut(group, cfgDir, iconPath string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -811,10 +811,14 @@ func makeShortcut(group, cfgDir string) (string, error) {
 		return "", err
 	}
 	lnk := filepath.Join(dir, group+".lnk")
+	iconLoc := exe + ",0"
+	if iconPath != "" {
+		iconLoc = iconPath + ",0"
+	}
 	script := fmt.Sprintf(
 		`$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s');`+
 			`$s.TargetPath='%s';$s.Arguments='--group "%s"';$s.IconLocation='%s,0';$s.Save()`,
-		psq(lnk), psq(exe), psq(group), psq(exe))
+		psq(lnk), psq(exe), psq(group), psq(iconLoc))
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -7,6 +7,7 @@
 package main
 
 import (
+	_ "embed"
 	"flag"
 	"fmt"
 	"hash/fnv"
@@ -18,15 +19,19 @@ import (
 	"time"
 )
 
+//go:embed assets/game.ico
+var gameIcon []byte
+
 const usage = `사용법:
   popdock.exe --group <그룹이름>
-  popdock.exe --make-shortcut <그룹이름>`
+  popdock.exe --make-shortcut <그룹이름> [--icon game|<.ico 경로>]`
 
 func main() {
 	fs := flag.NewFlagSet("popdock", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	group := fs.String("group", "", "")
 	mk := fs.String("make-shortcut", "", "")
+	icon := fs.String("icon", "", "")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		showMessage("PopDock", usage)
 		os.Exit(2)
@@ -39,7 +44,12 @@ func main() {
 	}
 
 	if *mk != "" {
-		lnk, err := makeShortcut(*mk, filepath.Dir(cfgPath))
+		iconPath, err := resolveIcon(*mk, *icon, filepath.Dir(cfgPath))
+		if err != nil {
+			showMessage("PopDock", "아이콘 준비 실패: "+err.Error())
+			os.Exit(1)
+		}
+		lnk, err := makeShortcut(*mk, filepath.Dir(cfgPath), iconPath)
 		if err != nil {
 			showMessage("PopDock", "바로가기 생성 실패: "+err.Error())
 			os.Exit(1)
@@ -97,4 +107,25 @@ func recentlyClosed(group string, within time.Duration) bool {
 		return false
 	}
 	return time.Since(time.UnixMilli(ms)) < within
+}
+
+// resolveIcon 은 바로가기에 쓸 아이콘 경로를 정합니다. 빈 문자열이면 exe 자신의 아이콘을 씁니다.
+// --icon game 이거나, 지정이 없을 때 그룹 이름이 "게임"/"game(s)" 이면 내장 게임패드 아이콘을 씁니다.
+func resolveIcon(group, flagVal, cfgDir string) (string, error) {
+	useGame := strings.EqualFold(flagVal, "game")
+	if flagVal == "" {
+		switch strings.ToLower(strings.TrimSpace(group)) {
+		case "게임", "game", "games":
+			useGame = true
+		}
+	}
+	if !useGame {
+		return flagVal, nil // 직접 지정한 .ico 경로 또는 빈 값
+	}
+	dir := filepath.Join(cfgDir, "icons")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, "game.ico")
+	return p, os.WriteFile(p, gameIcon, 0o644)
 }

@@ -13,6 +13,10 @@ Go 로 작성한 단일 exe(약 2.5MB)이며 런타임 설치가 필요 없습�
    - 우클릭: 삭제, 위/아래 이동, 설정 파일 편집(이름 변경 등)
    - 방향키 + Enter, 마우스 휠 스크롤 지원
 
+`게임` 그룹은 폴더 위에 게임패드가 있는 내장 아이콘(`assets/game.ico`)이 자동 적용됩니다.
+다른 그룹에 쓰려면 `--make-shortcut 업무 --icon game` 또는 `--icon C:\\경로\\my.ico` 를 지정하세요.
+(아이콘은 `tools/genicon.py` 로 다시 만들 수 있습니다.)
+
 그룹을 더 만들려면 `--make-shortcut 업무` 처럼 이름만 바꿔 다시 실행하면 됩니다.
 
 설정 파일: `%APPDATA%\PopDock\config.json` (환경변수 `POPDOCK_CONFIG` 로 경로 변경 가능)
