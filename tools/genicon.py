@@ -26,18 +26,18 @@ def build():
 
     # 십자키
     w, l = 44, 100
-    d.rounded_rectangle((cx - 210 - l, cy - 55 - w // 2 + 0, cx - 210 + l, cy - 55 + w // 2), 12, fill=(235, 238, 245, 255))
-    d.rounded_rectangle((cx - 210 - w // 2, cy - 55 - l, cx - 210 + w // 2, cy - 55 + l), 12, fill=(235, 238, 245, 255))
+    d.rounded_rectangle((cx - 210 - l, cy + 10 - w // 2 + 0, cx - 210 + l, cy + 10 + w // 2), 12, fill=(235, 238, 245, 255))
+    d.rounded_rectangle((cx - 210 - w // 2, cy + 10 - l, cx - 210 + w // 2, cy + 10 + l), 12, fill=(235, 238, 245, 255))
 
     # 버튼 4개
-    bx, by, r, off = cx + 205, cy - 55, 30, 62
+    bx, by, r, off = cx + 205, cy + 10, 30, 62
     for (dx, dy, c) in ((0, -off, (80, 200, 120, 255)), (off, 0, (235, 80, 80, 255)),
                         (0, off, (80, 150, 240, 255)), (-off, 0, (250, 210, 70, 255))):
         d.ellipse((bx + dx - r, by + dy - r, bx + dx + r, by + dy + r), fill=c)
 
     # 가운데 작은 버튼
     for dx in (-45, 45):
-        d.rounded_rectangle((cx + dx - 28, cy - 100, cx + dx + 28, cy - 80), 10, fill=mid)
+        d.rounded_rectangle((cx + dx - 28, cy - 50, cx + dx + 28, cy - 30), 10, fill=mid)
     return im
 
 
