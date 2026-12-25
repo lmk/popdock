@@ -464,7 +464,7 @@ func (p *popup) save() {
 	if err := p.cfg.Save(); err != nil {
 		showError(T("err_save", err.Error()))
 	}
-	refreshJumpList(p.group)
+	refreshJumpList(p.cfg, p.group)
 }
 
 func (p *popup) addFiles(hdrop uintptr) {
@@ -579,7 +579,7 @@ func (p *popup) setLanguage(setting string) {
 	p.save()
 	// 다른 그룹의 점프 목록도 새 언어로 바꿉니다.
 	for i := range p.cfg.Groups {
-		refreshJumpList(&p.cfg.Groups[i])
+		refreshJumpList(p.cfg, &p.cfg.Groups[i])
 	}
 	p.relayout()
 }
@@ -725,7 +725,7 @@ func (p *popup) contextMenu(idx int) {
 			showError(T("err_autostart", err.Error()))
 		}
 		for i := range p.cfg.Groups {
-			refreshJumpList(&p.cfg.Groups[i])
+			refreshJumpList(p.cfg, &p.cfg.Groups[i])
 		}
 		return
 	case cmd >= cmdLangAuto:

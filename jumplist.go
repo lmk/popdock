@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"fmt"
 	"hash/fnv"
 	"strings"
@@ -9,11 +10,15 @@ import (
 // 점프 목록(작업표시줄 아이콘 우클릭 메뉴)에 넣을 내용을 정합니다.
 // 실제 등록(COM 호출)은 com_windows.go 에 있습니다.
 
+//go:embed assets/menu/*.ico
+var menuIcons embed.FS
+
 // jumpEntry 는 점프 목록의 줄 하나입니다. Args 로 popdock.exe 를 다시 실행합니다.
 type jumpEntry struct {
 	Title     string
 	Args      []string
-	IconPath  string // 아이콘을 얻을 파일. 비어 있으면 popdock.exe
+	IconPath  string // 실행 항목: 아이콘을 얻을 파일
+	MenuIcon  string // 설정 항목: assets/menu/<이름>.ico
 	Separator bool
 }
 
@@ -60,7 +65,7 @@ func jumpItems(g *Group) []jumpEntry {
 // jumpTasks 는 설정/정보 메뉴입니다.
 func jumpTasks(g *Group) []jumpEntry {
 	task := func(key, name string) jumpEntry {
-		return jumpEntry{Title: T(key), Args: []string{"--group", g.Name, "--task", name}}
+		return jumpEntry{Title: T(key), Args: []string{"--group", g.Name, "--task", name}, MenuIcon: name}
 	}
 	auto := "menu_autostart_on"
 	if autostartEnabled() {

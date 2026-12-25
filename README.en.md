@@ -95,7 +95,8 @@ build.bat         # Windows
 ./build.sh        # Linux / macOS / Git Bash
 ```
 
-Change the version in `version` in `about.go`. The game icon can be regenerated with `tools/genicon.py`.
+Change the version in `version` in `about.go`. Regenerate the game icon with `tools/genicon.py`, and the app and menu icons with `tools/genuiicons.py`.
+After changing the app icon, also run `rsrc -arch amd64 -ico assets/app.ico -o rsrc_windows_amd64.syso` ([rsrc](https://github.com/akavel/rsrc)).
 
 ### Adding a language
 

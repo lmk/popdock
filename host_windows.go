@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -174,15 +175,16 @@ func loadIcon(path string) uintptr {
 var jumpDone = map[string]string{} // appID → 마지막으로 등록한 내용
 
 // refreshJumpList 는 내용이 바뀌었을 때만 점프 목록을 다시 등록합니다.
-func refreshJumpList(g *Group) {
+func refreshJumpList(cfg *Config, g *Group) {
 	id, sig := appID(g.Name), jumpSignature(g)
 	if jumpDone[id] == sig {
 		return
 	}
 	jumpDone[id] = sig
+	iconDir := filepath.Join(filepath.Dir(cfg.path), "icons")
 	name, items, tasks := g.Name, jumpItems(g), jumpTasks(g)
 	jobs <- func() {
-		if err := updateJumpList(id, name, items, tasks); err != nil {
+		if err := updateJumpList(id, name, iconDir, items, tasks); err != nil {
 			debugf("jump list: %v", err)
 		}
 	}
@@ -298,7 +300,7 @@ func (p *popup) handle(req request) {
 	if req.Task == "background" {
 		p.prepare(cfg)
 		for i := range cfg.Groups {
-			refreshJumpList(&cfg.Groups[i])
+			refreshJumpList(cfg, &cfg.Groups[i])
 		}
 		debugf("background ready")
 		return
@@ -321,7 +323,7 @@ func (p *popup) handle(req request) {
 
 	p.show(cfg, name, point{req.X, req.Y})
 	debugf("shown %q %dms after process start", name, time.Now().UnixMilli()-req.Started)
-	refreshJumpList(p.group)
+	refreshJumpList(cfg, p.group)
 	p.prepare(cfg)
 
 	switch req.Task {

@@ -95,7 +95,8 @@ build.bat         # 윈도우
 ./build.sh        # 리눅스 / 맥 / Git Bash
 ```
 
-버전은 `about.go` 의 `version` 에서 바꿉니다. 게임 아이콘은 `tools/genicon.py` 로 다시 만들 수 있습니다.
+버전은 `about.go` 의 `version` 에서 바꿉니다. 게임 아이콘은 `tools/genicon.py`, 앱·메뉴 아이콘은 `tools/genuiicons.py` 로 다시 만듭니다.
+앱 아이콘을 바꿨다면 `rsrc -arch amd64 -ico assets/app.ico -o rsrc_windows_amd64.syso` 도 실행하세요([rsrc](https://github.com/akavel/rsrc)).
 
 ### 언어 추가
 

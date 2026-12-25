@@ -30,6 +30,18 @@ func TestFindItemSurvivesReorder(t *testing.T) {
 	}
 }
 
+// 모든 설정 항목에는 내장 아이콘이 있어야 합니다.
+func TestTasksHaveIcons(t *testing.T) {
+	for _, e := range jumpTasks(&Group{Name: "g"}) {
+		if e.Separator {
+			continue
+		}
+		if _, err := menuIcons.ReadFile("assets/menu/" + e.MenuIcon + ".ico"); err != nil {
+			t.Errorf("%s: %v", e.Title, err)
+		}
+	}
+}
+
 func TestPickVisible(t *testing.T) {
 	g := &Group{Name: "g"}
 	for _, p := range []string{"a", "b", "c", "d"} {

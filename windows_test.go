@@ -79,7 +79,7 @@ func TestJumpListRegistered(t *testing.T) {
 	}
 	g.AddItem(Item{Name: "폴더", Path: `C:\Windows`})
 	for i := 0; i < 2; i++ { // 다시 등록해도 성공해야 합니다.
-		if err := updateJumpList(appID(g.Name), g.Name, jumpItems(g), jumpTasks(g)); err != nil {
+		if err := updateJumpList(appID(g.Name), g.Name, t.TempDir(), jumpItems(g), jumpTasks(g)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -250,5 +250,101 @@ func TestBackgroundStart(t *testing.T) {
 	t.Logf("\n%s", b)
 	if strings.Contains(string(b), "jump list:") {
 		t.Error("점프 목록 등록 오류")
+	}
+}
+
+// yellow 는 게임 아이콘 폴더의 노란색 픽셀 수를 셉니다(그림이 제대로 옮겨졌는지 확인용).
+func yellow(ico []byte) int {
+	n := 0
+	w, h := int(ico[6]), int(ico[7])
+	px := ico[62 : 62+w*h*4]
+	for i := 0; i < len(px); i += 4 {
+		if px[i+3] > 200 && px[i+2] > 220 && px[i+1] > 160 && px[i] < 120 {
+			n++
+		}
+	}
+	return n
+}
+
+func TestJumpIcons(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	comInit()
+	dir, out := t.TempDir(), t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ico := write("game.ico", string(gameIcon))
+
+	// 스팀이 만드는 것과 같은 .url: 적힌 아이콘 파일을 그대로 씁니다.
+	steam := write("Counter-Strike 2.url", "[InternetShortcut]\r\nURL=steam://rungameid/730\r\nIconIndex=0\r\nIconFile="+ico+"\r\n")
+	if f, i, err := jumpIcon(steam, out); err != nil || f != ico || i != 0 {
+		t.Errorf(".url: %q %d %v", f, i, err)
+	}
+
+	// .lnk: 셸에서 그림을 꺼내 저장합니다.
+	l, err := newLink(`C:\Windows\System32\notepad.exe`, "", ico, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf, err := l.query(iidPersistFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lnk := filepath.Join(dir, "링크.lnk")
+	if err := pf.call(6, uintptr(unsafe.Pointer(utf16p(lnk))), 1); err != nil {
+		t.Fatal(err)
+	}
+	pf.release()
+	l.release()
+	f, _, err := jumpIcon(lnk, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(f)
+	if n := yellow(b); n < 100 {
+		t.Errorf(".lnk 아이콘 그림이 다릅니다: 노란 픽셀 %d", n)
+	} else {
+		t.Logf(".lnk: %dx%d, 노란 픽셀 %d", b[6], b[7], n)
+	}
+
+	// 아이콘 파일이 사라진 .url, 폴더, 문서도 저장한 .ico 를 윈도우가 읽을 수 있어야 합니다.
+	extract := shell32.NewProc("ExtractIconExW")
+	broken := write("broken.url", "[InternetShortcut]\r\nURL=https://example.com/\r\nIconFile=C:\\none.ico\r\n")
+	for _, p := range []string{broken, `C:\Windows`, write("a.txt", "x")} {
+		f, _, err := jumpIcon(p, out)
+		if err != nil {
+			t.Errorf("%s: %v", p, err)
+			continue
+		}
+		var h uintptr
+		extract.Call(uintptr(unsafe.Pointer(utf16p(f))), 0, uintptr(unsafe.Pointer(&h)), 0, 1)
+		if h == 0 {
+			t.Errorf("%s: 저장한 아이콘을 읽을 수 없습니다", p)
+		}
+		pDestroyIcon.Call(h)
+	}
+	for _, e := range jumpTasks(&Group{Name: "g"}) {
+		if e.Separator {
+			continue
+		}
+		f, err := menuIcon(e.MenuIcon, out)
+		var h uintptr
+		if err == nil {
+			extract.Call(uintptr(unsafe.Pointer(utf16p(f))), 0, uintptr(unsafe.Pointer(&h)), 0, 1)
+		}
+		if h == 0 {
+			t.Errorf("메뉴 아이콘 %s: %v", e.MenuIcon, err)
+		}
+		pDestroyIcon.Call(h)
+	}
+	if exe := os.Getenv("POPDOCK_EXE"); exe != "" {
+		if n, _, _ := extract.Call(uintptr(unsafe.Pointer(utf16p(exe))), ^uintptr(0), 0, 0, 0); n == 0 {
+			t.Error("exe 에 아이콘이 없습니다")
+		}
 	}
 }

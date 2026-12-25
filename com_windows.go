@@ -152,59 +152,15 @@ func joinArgs(args []string) string {
 	return strings.Join(q, " ")
 }
 
-// iconLocation 은 path 의 아이콘이 들어 있는 파일과 인덱스를 찾습니다. 못 찾으면 빈 문자열입니다.
-func iconLocation(path string, depth int) (string, int) {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".exe", ".ico":
-		return path, 0
-	case ".lnk":
-		if depth > 0 {
-			return "", 0
-		}
-		l, err := createCOM(clsidShellLink, iidShellLinkW)
-		if err != nil {
-			return "", 0
-		}
-		defer l.release()
-		pf, err := l.query(iidPersistFile)
-		if err != nil {
-			return "", 0
-		}
-		defer pf.release()
-		if pf.call(5, uintptr(unsafe.Pointer(utf16p(path))), 0) != nil {
-			return "", 0
-		}
-		buf := make([]uint16, 1024)
-		var idx int32
-		if l.call(16, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&idx))) == nil && buf[0] != 0 {
-			return windows.UTF16ToString(buf), int(idx)
-		}
-		if l.call(3, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0, 0) == nil && buf[0] != 0 {
-			return iconLocation(windows.UTF16ToString(buf), depth+1)
-		}
-		return "", 0
-	}
-	if st, err := os.Stat(path); err == nil && st.IsDir() {
-		return `%SystemRoot%\System32\shell32.dll`, 3
-	}
-	var fi shFileInfo
-	r, _, _ := pSHGetFileInfoW.Call(uintptr(unsafe.Pointer(utf16p(path))), 0,
-		uintptr(unsafe.Pointer(&fi)), unsafe.Sizeof(fi), 0x1000) // SHGFI_ICONLOCATION
-	if loc := windows.UTF16ToString(fi.DisplayName[:]); r != 0 && loc != "" && loc != "*" {
-		return loc, int(fi.IconIndex)
-	}
-	return `%SystemRoot%\System32\shell32.dll`, 0
-}
-
 // ---- 점프 목록 -------------------------------------------------------------
 
-func entriesToCollection(exe string, entries []jumpEntry) (*comObj, error) {
+func entriesToCollection(exe, iconDir string, entries []jumpEntry) (*comObj, error) {
 	col, err := createCOM(clsidObjectCollection, iidObjectCollection)
 	if err != nil {
 		return nil, err
 	}
 	for _, e := range entries {
-		if err := addEntry(col, exe, e); err != nil {
+		if err := addEntry(col, exe, iconDir, e); err != nil {
 			col.release()
 			return nil, err
 		}
@@ -212,7 +168,7 @@ func entriesToCollection(exe string, entries []jumpEntry) (*comObj, error) {
 	return col, nil
 }
 
-func addEntry(col *comObj, exe string, e jumpEntry) error {
+func addEntry(col *comObj, exe, iconDir string, e jumpEntry) error {
 	if e.Separator {
 		l, err := createCOM(clsidShellLink, iidShellLinkW)
 		if err != nil {
@@ -234,10 +190,16 @@ func addEntry(col *comObj, exe string, e jumpEntry) error {
 		return col.call(5, uintptr(unsafe.Pointer(l)))
 	}
 	icon, idx := exe, 0
-	if e.IconPath != "" {
-		if f, i := iconLocation(e.IconPath, 0); f != "" {
-			icon, idx = f, i
+	if e.MenuIcon != "" {
+		if f, err := menuIcon(e.MenuIcon, iconDir); err == nil {
+			icon = f
+		} else {
+			debugf("menu icon: %v", err)
 		}
+	} else if f, i, err := jumpIcon(e.IconPath, iconDir); err == nil {
+		icon, idx = f, i
+	} else {
+		debugf("item icon: %v", err)
 	}
 	l, err := newLink(exe, joinArgs(e.Args), icon, idx)
 	if err != nil {
@@ -274,7 +236,7 @@ func removedIDs(arr *comObj) map[string]bool {
 }
 
 // updateJumpList 는 그룹 아이콘의 우클릭 목록을 등록합니다. COM 이 초기화된 스레드에서 불러야 합니다.
-func updateJumpList(id, category string, items, tasks []jumpEntry) error {
+func updateJumpList(id, category, iconDir string, items, tasks []jumpEntry) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -296,7 +258,7 @@ func updateJumpList(id, category string, items, tasks []jumpEntry) error {
 	defer removed.release()
 
 	if vis := pickVisible(items, removedIDs(removed), int(slots)); len(vis) > 0 {
-		col, err := entriesToCollection(exe, vis)
+		col, err := entriesToCollection(exe, iconDir, vis)
 		if err != nil {
 			return err
 		}
@@ -310,7 +272,7 @@ func updateJumpList(id, category string, items, tasks []jumpEntry) error {
 			return fmt.Errorf("AppendCategory: %w", err)
 		}
 	}
-	col, err := entriesToCollection(exe, tasks)
+	col, err := entriesToCollection(exe, iconDir, tasks)
 	if err != nil {
 		return err
 	}
