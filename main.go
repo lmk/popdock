@@ -4,20 +4,17 @@
 //
 //	popdock.exe --group 게임          해당 그룹의 팝업을 띄웁니다.
 //	popdock.exe --make-shortcut 게임  작업표시줄에 고정할 .lnk 를 만듭니다.
+//	popdock.exe --quit                상주 중인 PopDock 을 끝냅니다.
 //	popdock.exe --about               프로그램 소개(버전, GitHub 주소)를 보여 줍니다.
 package main
 
 import (
 	_ "embed"
 	"flag"
-	"fmt"
-	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"time"
 )
 
 //go:embed assets/game.ico
@@ -40,6 +37,9 @@ func main() {
 	group := fs.String("group", "", "")
 	mk := fs.String("make-shortcut", "", "")
 	icon := fs.String("icon", "", "")
+	open := fs.String("open", "", "") // 점프 목록: 항목 실행(itemID)
+	task := fs.String("task", "", "") // 점프 목록: add, edit, language, about, quit
+	quit := fs.Bool("quit", false, "")
 	about := fs.Bool("about", false, "")
 	ver := fs.Bool("version", false, "")
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -51,74 +51,57 @@ func main() {
 		showMessage(T("about_title"), aboutText(false))
 		return
 	}
-
+	if *quit {
+		quitHost()
+		return
+	}
 	if pathErr != nil {
-		showMessage(appName, T("err_config_path", pathErr.Error()))
-		os.Exit(1)
+		fail(T("err_config_path", pathErr.Error()))
 	}
 
 	if *mk != "" {
 		iconPath, err := resolveIcon(*mk, *icon, filepath.Dir(cfgPath))
 		if err != nil {
-			showMessage(appName, T("err_icon_prepare", err.Error()))
-			os.Exit(1)
+			fail(T("err_icon_prepare", err.Error()))
 		}
 		lnk, err := makeShortcut(*mk, filepath.Dir(cfgPath), iconPath)
 		if err != nil {
-			showMessage(appName, T("err_shortcut", err.Error()))
-			os.Exit(1)
+			fail(T("err_shortcut", err.Error()))
 		}
 		showMessage(appName, T("shortcut_created", lnk))
 		return
 	}
 
-	if cfgErr != nil {
-		showMessage(appName, T("err_config_read", cfgPath, cfgErr.Error()))
-		os.Exit(1)
+	// 설정 파일이 깨져 있어도 "설정 파일 편집"으로 고칠 수 있어야 합니다.
+	if cfgErr != nil && *task != "edit" {
+		fail(T("err_config_read", cfgPath, cfgErr.Error()))
+	}
+	if cfg == nil {
+		cfg = &Config{path: cfgPath}
 	}
 
-	name := strings.TrimSpace(*group)
-	if name == "" {
-		if len(cfg.Groups) > 0 {
-			name = cfg.Groups[0].Name
-		} else {
-			name = T("default_group")
+	var err error
+	switch {
+	case *open != "":
+		g := &cfg.Groups[cfg.EnsureGroup(cfg.groupOrDefault(*group))]
+		it := g.FindItem(*open)
+		if it == nil {
+			fail(T("err_item_gone"))
 		}
+		launchItem(*it)
+	case *task != "":
+		err = runTask(*task, *group, cfgPath, cfg)
+	default:
+		err = openPopup(cfgPath, *group, "")
 	}
-
-	// 팝업이 떠 있는 상태에서 작업표시줄 아이콘을 다시 누르면
-	// 포커스 상실로 팝업이 닫힌 직후 새 프로세스가 뜨므로, 곧바로 다시 열지 않습니다(토글 동작).
-	if recentlyClosed(name, 400*time.Millisecond) {
-		return
-	}
-
-	gi := cfg.EnsureGroup(name)
-	if err := runPopup(cfg, &cfg.Groups[gi], func() { markClosed(name) }); err != nil {
-		showMessage(appName, err.Error())
-		os.Exit(1)
-	}
-}
-
-func closedMarker(group string) string {
-	h := fnv.New32a()
-	h.Write([]byte(strings.ToLower(group)))
-	return filepath.Join(os.TempDir(), fmt.Sprintf("popdock-%08x.closed", h.Sum32()))
-}
-
-func markClosed(group string) {
-	_ = os.WriteFile(closedMarker(group), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 0o644)
-}
-
-func recentlyClosed(group string, within time.Duration) bool {
-	b, err := os.ReadFile(closedMarker(group))
 	if err != nil {
-		return false
+		fail(err.Error())
 	}
-	ms, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil {
-		return false
-	}
-	return time.Since(time.UnixMilli(ms)) < within
+}
+
+func fail(text string) {
+	showMessage(appName, text)
+	os.Exit(1)
 }
 
 // resolveIcon 은 바로가기에 쓸 아이콘 경로를 정합니다. 빈 문자열이면 exe 자신의 아이콘을 씁니다.

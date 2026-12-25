@@ -3,12 +3,9 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -30,7 +27,7 @@ var (
 	pRegisterClassExW       = user32.NewProc("RegisterClassExW")
 	pCreateWindowExW        = user32.NewProc("CreateWindowExW")
 	pDefWindowProcW         = user32.NewProc("DefWindowProcW")
-	pDestroyWindow          = user32.NewProc("DestroyWindow")
+	pUpdateWindow           = user32.NewProc("UpdateWindow")
 	pShowWindow             = user32.NewProc("ShowWindow")
 	pSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
 	pGetForegroundWindow    = user32.NewProc("GetForegroundWindow")
@@ -48,7 +45,6 @@ var (
 	pFrameRect              = user32.NewProc("FrameRect")
 	pDrawTextW              = user32.NewProc("DrawTextW")
 	pDrawIconEx             = user32.NewProc("DrawIconEx")
-	pDestroyIcon            = user32.NewProc("DestroyIcon")
 	pGetCursorPos           = user32.NewProc("GetCursorPos")
 	pMonitorFromPoint       = user32.NewProc("MonitorFromPoint")
 	pGetMonitorInfoW        = user32.NewProc("GetMonitorInfoW")
@@ -85,7 +81,6 @@ var (
 )
 
 const (
-	wmDestroy    = 0x0002
 	wmPaint      = 0x000F
 	wmEraseBkgnd = 0x0014
 	wmActivate   = 0x0006
@@ -222,9 +217,8 @@ func detectSystemLang() string {
 // ---- 팝업 상태 -----------------------------------------------------------
 
 type popup struct {
-	cfg      *Config
-	group    *Group
-	onClosed func()
+	cfg   *Config
+	group *Group
 
 	hwnd     uintptr
 	anchor   point // 실행 시점의 커서 위치(= 눌린 작업표시줄 아이콘 근처)
@@ -233,11 +227,13 @@ type popup struct {
 	top      int // 스크롤: 맨 위에 보이는 항목 인덱스
 	maxRows  int
 	tracking bool
+	visible  bool
 	menuOpen bool // 메뉴/대화상자가 떠 있는 동안은 포커스를 잃어도 닫지 않음
 	pinned   bool // 고정 모드: 포커스를 잃어도 닫지 않음 (Esc 로만 닫힘)
 	start    time.Time
+	closedAt map[string]int64 // 그룹(소문자) → 마지막으로 닫힌 시각(ms)
 
-	icons map[string]uintptr
+	icons iconCache
 	font  uintptr
 }
 
@@ -344,22 +340,6 @@ func (p *popup) ensureVisible(i int) {
 	}
 }
 
-func (p *popup) iconFor(path string) uintptr {
-	if h, ok := p.icons[path]; ok {
-		return h
-	}
-	var fi shFileInfo
-	size := unsafe.Sizeof(fi)
-	r, _, _ := pSHGetFileInfoW.Call(uintptr(unsafe.Pointer(utf16p(path))), 0, uintptr(unsafe.Pointer(&fi)), size, shgfiIcon|shgfiLargeIcon)
-	if r == 0 || fi.Icon == 0 {
-		// 파일이 없어도 확장자 기준의 기본 아이콘을 얻습니다.
-		fi = shFileInfo{}
-		pSHGetFileInfoW.Call(uintptr(unsafe.Pointer(utf16p(path))), 0x80, uintptr(unsafe.Pointer(&fi)), size, shgfiIcon|shgfiLargeIcon|shgfiUseFileAttr)
-	}
-	p.icons[path] = fi.Icon
-	return fi.Icon
-}
-
 // ---- 그리기 ---------------------------------------------------------------
 
 func (p *popup) paint(hdc uintptr) {
@@ -397,7 +377,7 @@ func (p *popup) paint(hdc uintptr) {
 		isz := p.s(24)
 		ix := int(cell.Left) + p.s(10)
 		iy := int(cell.Top) + (p.itemH()-isz)/2
-		if ico := p.iconFor(it.Path); ico != 0 {
+		if ico := p.icons.get(it.Path, p.hwnd); ico != 0 {
 			pDrawIconEx.Call(mdc, uintptr(ix), uintptr(iy), ico, uintptr(isz), uintptr(isz), 0, 0, diNormal)
 		}
 		tr := rect{int32(ix + isz + p.s(10)), cell.Top, cell.Right - int32(p.s(8)), cell.Bottom}
@@ -419,44 +399,72 @@ func (p *popup) paint(hdc uintptr) {
 
 // ---- 동작 -----------------------------------------------------------------
 
+// show 는 숨겨 둔 창에 그룹 내용을 채워 보여 줍니다.
+func (p *popup) show(cfg *Config, name string, anchor point) {
+	p.cfg = cfg
+	p.group = &cfg.Groups[cfg.EnsureGroup(name)]
+	p.anchor = anchor
+	p.hover, p.top = -1, 0
+	p.pinned, p.tracking = false, false
+	p.start = time.Now()
+	p.visible = true
+	p.relayout()
+	pShowWindow.Call(p.hwnd, swShow)
+	pSetForegroundWindow.Call(p.hwnd)
+	pUpdateWindow.Call(p.hwnd)
+	pSetTimer.Call(p.hwnd, timerClose, 250, 0)
+}
+
+// close 는 창을 숨깁니다. 다음에 빨리 띄우기 위해 없애지는 않습니다.
 func (p *popup) close() {
-	if p.hwnd != 0 {
-		pDestroyWindow.Call(p.hwnd)
+	if !p.visible {
+		return
 	}
+	p.visible = false
+	p.closedAt[strings.ToLower(p.group.Name)] = time.Now().UnixMilli()
+	pKillTimer.Call(p.hwnd, timerClose)
+	pShowWindow.Call(p.hwnd, 0) // SW_HIDE
 }
 
 func (p *popup) launch(i int) {
 	if i < 0 || i >= len(p.group.Items) {
 		return
 	}
-	it := p.group.Items[i]
+	if launchItem(p.group.Items[i]) {
+		p.close()
+	}
+}
+
+// launchItem 은 항목을 실행합니다. 실패하면 오류를 보여 주고 false 를 돌려줍니다.
+func launchItem(it Item) bool {
 	dir := it.Dir
 	if dir == "" {
 		if st, err := os.Stat(it.Path); err == nil && !st.IsDir() {
 			dir = filepath.Dir(it.Path)
 		}
 	}
-	var args, dirP uintptr
+	var args, dirP *uint16
 	if it.Args != "" {
-		args = uintptr(unsafe.Pointer(utf16p(it.Args)))
+		args = utf16p(it.Args)
 	}
 	if dir != "" {
-		dirP = uintptr(unsafe.Pointer(utf16p(dir)))
+		dirP = utf16p(dir)
 	}
 	// .lnk / .exe / 폴더 / 문서 모두 셸이 알아서 처리합니다.
 	r, _, _ := pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16p("open"))),
-		uintptr(unsafe.Pointer(utf16p(it.Path))), args, dirP, swShowNormal)
+		uintptr(unsafe.Pointer(utf16p(it.Path))), uintptr(unsafe.Pointer(args)), uintptr(unsafe.Pointer(dirP)), swShowNormal)
 	if r <= 32 {
 		showError(T("err_launch", it.Path))
-		return
+		return false
 	}
-	p.close()
+	return true
 }
 
 func (p *popup) save() {
 	if err := p.cfg.Save(); err != nil {
 		showError(T("err_save", err.Error()))
 	}
+	refreshJumpList(p.group)
 }
 
 func (p *popup) addFiles(hdrop uintptr) {
@@ -569,43 +577,93 @@ func (p *popup) setLanguage(setting string) {
 	p.cfg.Language = setting
 	SetLang(ResolveLang(setting))
 	p.save()
+	// 다른 그룹의 점프 목록도 새 언어로 바꿉니다.
+	for i := range p.cfg.Groups {
+		refreshJumpList(&p.cfg.Groups[i])
+	}
 	p.relayout()
 }
 
 // showAbout 은 프로그램 소개(이름, 버전, GitHub 주소)를 보여 주고, "예"를 누르면 GitHub 를 엽니다.
-func (p *popup) showAbout() {
-	p.menuOpen = true
-	r, _, _ := pMessageBoxW.Call(p.hwnd,
+func showAbout(owner uintptr) {
+	r, _, _ := pMessageBoxW.Call(owner,
 		uintptr(unsafe.Pointer(utf16p(aboutText(true)))),
 		uintptr(unsafe.Pointer(utf16p(T("about_title")))),
 		mbYesNo|mbIconInfo)
-	p.menuOpen = false
-	pSetForegroundWindow.Call(p.hwnd)
 	if r == idYes {
 		pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16p("open"))),
 			uintptr(unsafe.Pointer(utf16p(repoURL))), 0, 0, swShowNormal)
 	}
 }
 
+const (
+	cmdRemove   = 1
+	cmdUp       = 2
+	cmdDown     = 3
+	cmdEdit     = 4
+	cmdAdd      = 5
+	cmdPin      = 6
+	cmdClose    = 7
+	cmdAbout    = 8
+	cmdLangAuto = 9
+	cmdLangBase = 100 // cmdLangBase + i : langCodes[i]
+)
+
+func appendMenu(m, flags, id uintptr, text string) {
+	pAppendMenuW.Call(m, flags, id, uintptr(unsafe.Pointer(utf16p(text))))
+}
+
+// newLanguageMenu 는 언어 메뉴(자동 + locales/ 에 있는 모든 언어)를 만듭니다.
+func (p *popup) newLanguageMenu() uintptr {
+	sub, _, _ := pCreatePopupMenu.Call()
+	chosen := normalizeLang(p.cfg.Language) // "" 이면 자동
+	autoFlag := uintptr(mfString)
+	if chosen == "" {
+		autoFlag |= mfChecked
+	}
+	appendMenu(sub, autoFlag, cmdLangAuto, T("menu_lang_auto"))
+	for i, code := range langCodes {
+		f := uintptr(mfString)
+		if code == chosen {
+			f |= mfChecked
+		}
+		appendMenu(sub, f, uintptr(cmdLangBase+i), langName(code))
+	}
+	return sub
+}
+
+// track 은 커서 위치에 메뉴를 띄우고 고른 명령을 돌려줍니다(취소하면 0).
+func (p *popup) track(menu uintptr) int {
+	var pt point
+	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	p.menuOpen = true
+	pSetForegroundWindow.Call(p.hwnd)
+	cmd, _, _ := pTrackPopupMenu.Call(menu, tpmRightButton|tpmReturnCmd,
+		uintptr(pt.X), uintptr(pt.Y), 0, p.hwnd, 0)
+	p.menuOpen = false
+	pPostMessageW.Call(p.hwnd, wmNull, 0, 0)
+	return int(cmd)
+}
+
+func (p *popup) applyLanguage(cmd int) {
+	if cmd == cmdLangAuto {
+		p.setLanguage(langAuto)
+	} else if i := cmd - cmdLangBase; i >= 0 && i < len(langCodes) {
+		p.setLanguage(langCodes[i])
+	}
+}
+
+// languageMenu 는 언어 메뉴만 따로 띄웁니다(점프 목록에서 사용).
+func (p *popup) languageMenu() {
+	menu := p.newLanguageMenu()
+	defer pDestroyMenu.Call(menu)
+	p.applyLanguage(p.track(menu))
+}
+
 func (p *popup) contextMenu(idx int) {
 	menu, _, _ := pCreatePopupMenu.Call()
 	defer pDestroyMenu.Call(menu) // 서브메뉴도 함께 파괴됩니다.
-	const (
-		cmdRemove   = 1
-		cmdUp       = 2
-		cmdDown     = 3
-		cmdEdit     = 4
-		cmdAdd      = 5
-		cmdPin      = 6
-		cmdClose    = 7
-		cmdAbout    = 8
-		cmdLangAuto = 9
-		cmdLangBase = 100 // cmdLangBase + i : langCodes[i]
-	)
-	addTo := func(m uintptr, flags uintptr, id uintptr, text string) {
-		pAppendMenuW.Call(m, flags, id, uintptr(unsafe.Pointer(utf16p(text))))
-	}
-	add := func(flags uintptr, id uintptr, text string) { addTo(menu, flags, id, text) }
+	add := func(flags uintptr, id uintptr, text string) { appendMenu(menu, flags, id, text) }
 	if idx >= 0 {
 		add(mfString, cmdRemove, T("menu_remove"))
 		upFlag, downFlag := uintptr(mfString), uintptr(mfString)
@@ -628,35 +686,11 @@ func (p *popup) contextMenu(idx int) {
 	add(mfString, cmdEdit, T("menu_edit"))
 	pAppendMenuW.Call(menu, mfSeparator, 0, 0)
 
-	// 언어 서브메뉴: 자동 + locales/ 에 있는 모든 언어
-	sub, _, _ := pCreatePopupMenu.Call()
-	chosen := normalizeLang(p.cfg.Language) // "" 이면 자동
-	autoFlag := uintptr(mfString)
-	if chosen == "" {
-		autoFlag |= mfChecked
-	}
-	addTo(sub, autoFlag, cmdLangAuto, T("menu_lang_auto"))
-	for i, code := range langCodes {
-		f := uintptr(mfString)
-		if code == chosen {
-			f |= mfChecked
-		}
-		addTo(sub, f, uintptr(cmdLangBase+i), langName(code))
-	}
-	addTo(menu, mfPopup, sub, T("menu_language"))
-
+	appendMenu(menu, mfPopup, p.newLanguageMenu(), T("menu_language"))
 	add(mfString, cmdAbout, T("menu_about"))
 	add(mfString, cmdClose, T("menu_close"))
 
-	var pt point
-	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
-	p.menuOpen = true
-	pSetForegroundWindow.Call(p.hwnd)
-	cmd, _, _ := pTrackPopupMenu.Call(menu, tpmRightButton|tpmReturnCmd,
-		uintptr(pt.X), uintptr(pt.Y), 0, p.hwnd, 0)
-	p.menuOpen = false
-	pPostMessageW.Call(p.hwnd, wmNull, 0, 0)
-
+	cmd := p.track(menu)
 	switch {
 	case cmd == cmdRemove:
 		p.group.RemoveItem(idx)
@@ -675,17 +709,18 @@ func (p *popup) contextMenu(idx int) {
 		p.close()
 		return
 	case cmd == cmdAbout:
-		p.showAbout()
+		p.menuOpen = true
+		showAbout(p.hwnd)
+		p.menuOpen = false
+		pSetForegroundWindow.Call(p.hwnd)
 		return
-	case cmd == cmdLangAuto:
-		p.setLanguage(langAuto)
-		return
-	case cmd >= cmdLangBase && int(cmd)-cmdLangBase < len(langCodes):
-		p.setLanguage(langCodes[int(cmd)-cmdLangBase])
+	case cmd >= cmdLangAuto:
+		p.applyLanguage(cmd)
 		return
 	case cmd == cmdEdit:
-		p.save() // 파일이 없을 수도 있으니 먼저 만들어 둡니다.
-		exec.Command("notepad.exe", p.cfg.path).Start()
+		if err := editConfig(p.cfg); err != nil {
+			showError(T("err_save", err.Error()))
+		}
 		p.close()
 		return
 	default:
@@ -702,7 +737,7 @@ func hiword(v uintptr) int { return int(int16((v >> 16) & 0xFFFF)) }
 
 func wndProc(hwnd, m, wp, lp uintptr) uintptr {
 	p := pp
-	if p == nil {
+	if p == nil || p.group == nil {
 		r, _, _ := pDefWindowProcW.Call(hwnd, m, wp, lp)
 		return r
 	}
@@ -784,49 +819,29 @@ func wndProc(hwnd, m, wp, lp uintptr) uintptr {
 	case wmDropFiles:
 		p.addFiles(wp)
 		return 0
-	case wmDestroy:
-		pKillTimer.Call(hwnd, timerClose)
-		for _, h := range p.icons {
-			if h != 0 {
-				pDestroyIcon.Call(h)
-			}
-		}
-		pDeleteObject.Call(p.font)
-		p.hwnd = 0
-		if p.onClosed != nil {
-			p.onClosed()
-		}
-		pPostQuitMessage.Call(0)
+	case wmClose: // Alt+F4
+		p.close()
+		return 0
+	case wmIcon:
+		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
 	}
 	r, _, _ := pDefWindowProcW.Call(hwnd, m, wp, lp)
 	return r
 }
 
-// runPopup 은 팝업 창을 만들고 닫힐 때까지 메시지 루프를 돕니다.
-func runPopup(cfg *Config, g *Group, onClosed func()) error {
-	runtime.LockOSThread()
-
-	// 시스템 DPI 인식(-2). 실패해도 계속 진행합니다.
-	pSetProcessDpiAwareCtx.Call(^uintptr(1))
+// newPopup 은 팝업 창을 숨긴 상태로 만들어 둡니다.
+func newPopup(hInst uintptr) (*popup, error) {
 	dpi := 96
 	if d, _, _ := pGetDpiForSystem.Call(); d != 0 {
 		dpi = int(d)
 	}
-
-	p := &popup{cfg: cfg, group: g, onClosed: onClosed, dpi: dpi, hover: -1,
-		icons: map[string]uintptr{}, start: time.Now()}
-	pp = p
-
-	var pt point
-	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
-	p.anchor = pt
+	p := &popup{dpi: dpi, hover: -1, closedAt: map[string]int64{}, icons: iconCache{m: map[string]uintptr{}}}
 
 	fontH := -p.s(15)
 	p.font, _, _ = pCreateFontW.Call(uintptr(fontH), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0,
 		uintptr(unsafe.Pointer(utf16p("Segoe UI"))))
 
-	hInst, _, _ := pGetModuleHandleW.Call(0)
 	cursor, _, _ := pLoadCursorW.Call(0, idcArrow)
 	className := utf16p("PopDockPopup")
 	wc := wndClassEx{
@@ -838,69 +853,23 @@ func runPopup(cfg *Config, g *Group, onClosed func()) error {
 		ClassName: className,
 	}
 	if r, _, err := pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
-		return fmt.Errorf(T("err_class"), err)
+		return nil, fmt.Errorf(T("err_class"), err)
 	}
-
-	x, y, w, h := p.layout()
 	hwnd, _, err := pCreateWindowExW.Call(wsExToolWindow|wsExTopmost,
-		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(utf16p("PopDock"))),
-		wsPopup, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, hInst, 0)
+		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(utf16p(appName))),
+		wsPopup, 0, 0, 0, 0, 0, 0, hInst, 0)
 	if hwnd == 0 {
-		return fmt.Errorf(T("err_window"), err)
+		return nil, fmt.Errorf(T("err_window"), err)
 	}
 	p.hwnd = hwnd
 
 	// Windows 11: 둥근 모서리 (DWMWA_WINDOW_CORNER_PREFERENCE=33, DWMWCP_ROUND=2). 미지원이면 무시됩니다.
 	round := uint32(2)
 	pDwmSetWindowAttribute.Call(hwnd, 33, uintptr(unsafe.Pointer(&round)), unsafe.Sizeof(round))
+	// 창이 나타나는 애니메이션을 끕니다 (DWMWA_TRANSITIONS_FORCEDISABLED=3).
+	noAnim := uint32(1)
+	pDwmSetWindowAttribute.Call(hwnd, 3, uintptr(unsafe.Pointer(&noAnim)), unsafe.Sizeof(noAnim))
 
 	pDragAcceptFiles.Call(hwnd, 1)
-	pSetTimer.Call(hwnd, timerClose, 250, 0)
-	pShowWindow.Call(hwnd, swShow)
-	pSetForegroundWindow.Call(hwnd)
-
-	var m msgT
-	for {
-		r, _, _ := pGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-		if int32(r) <= 0 {
-			break
-		}
-		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
-		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
-	}
-	return nil
+	return p, nil
 }
-
-// makeShortcut 은 "--group <이름>" 으로 자신을 실행하는 .lnk 를 만듭니다.
-func makeShortcut(group, cfgDir, iconPath string) (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	group = strings.NewReplacer(`"`, "", "'", "", `\`, "", "/", "", ":", "", "*", "", "?", "", "<", "", ">", "", "|", "").Replace(group)
-	if strings.TrimSpace(group) == "" {
-		return "", errors.New(T("err_group_empty"))
-	}
-	dir := filepath.Join(cfgDir, "shortcuts")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	lnk := filepath.Join(dir, group+".lnk")
-	iconLoc := exe + ",0"
-	if iconPath != "" {
-		iconLoc = iconPath + ",0"
-	}
-	script := fmt.Sprintf(
-		`$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s');`+
-			`$s.TargetPath='%s';$s.Arguments='--group "%s"';$s.IconLocation='%s,0';$s.Save()`,
-		psq(lnk), psq(exe), psq(group), psq(iconLoc))
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
-	}
-	exec.Command("explorer.exe", "/select,"+lnk).Start()
-	return lnk, nil
-}
-
-func psq(s string) string { return strings.ReplaceAll(s, "'", "''") }

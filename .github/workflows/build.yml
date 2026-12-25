@@ -17,3 +17,18 @@ jobs:
         with:
           name: popdock-windows
           path: dist/popdock.exe
+  windows-test:
+    needs: windows-exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: popdock-windows
+          path: dist
+      - run: go test -count=1 -v ./...
+        env:
+          POPDOCK_EXE: ${{ github.workspace }}\dist\popdock.exe

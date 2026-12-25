@@ -1,0 +1,172 @@
+//go:build windows
+
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf16"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// 실제 윈도우에서만 확인할 수 있는 셸 연동 테스트입니다(CI 의 windows-latest 에서 실행).
+
+func utf16le(s string) []byte {
+	var b []byte
+	for _, u := range utf16.Encode([]rune(s)) {
+		b = append(b, byte(u), byte(u>>8))
+	}
+	return b
+}
+
+func TestShortcutHasAppID(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	lnk, err := makeShortcut("테스트 그룹", t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := createCOM(clsidShellLink, iidShellLinkW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.release()
+	pf, err := l.query(iidPersistFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pf.release()
+	if err := pf.call(5, uintptr(unsafe.Pointer(utf16p(lnk))), 0); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := l.query(iidPropertyStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ps.release()
+	var v propVariant
+	if err := ps.call(5, uintptr(unsafe.Pointer(&pkeyAppID)), uintptr(unsafe.Pointer(&v))); err != nil {
+		t.Fatal(err)
+	}
+	if v.Vt != 31 || windows.UTF16PtrToString(v.Str) != appID("테스트 그룹") {
+		t.Fatalf("AppUserModelID 가 저장되지 않았습니다: vt=%d", v.Vt)
+	}
+	buf := make([]uint16, 512)
+	if err := l.call(10, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))); err != nil {
+		t.Fatal(err)
+	}
+	if got := windows.UTF16ToString(buf); got != `--group "테스트 그룹"` {
+		t.Fatalf("args=%q", got)
+	}
+}
+
+func TestJumpListRegistered(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	comInit()
+	g := &Group{Name: "점프 테스트"}
+	for i := 0; i < 15; i++ { // 표시 한도(기본 10)보다 많이
+		g.AddItem(Item{Name: "점프항목" + string(rune('A'+i)), Path: `C:\Windows\System32\notepad.exe`, Args: string(rune('A' + i))})
+	}
+	g.AddItem(Item{Name: "폴더", Path: `C:\Windows`})
+	for i := 0; i < 2; i++ { // 다시 등록해도 성공해야 합니다.
+		if err := updateJumpList(appID(g.Name), g.Name, jumpItems(g), jumpTasks(g)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Recent\CustomDestinations\*`))
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		if bytes.Contains(b, utf16le("점프항목A")) {
+			n := 0
+			for i := 0; i < 15; i++ {
+				if bytes.Contains(b, utf16le("점프항목"+string(rune('A'+i)))) {
+					n++
+				}
+			}
+			if !bytes.Contains(b, utf16le(T("menu_about"))) {
+				t.Fatal("소개 항목이 없습니다")
+			}
+			t.Logf("점프 목록에 등록된 실행 항목: %d개", n)
+			return
+		}
+	}
+	t.Fatalf("등록된 점프 목록 파일을 찾지 못했습니다 (파일 %d개)", len(files))
+}
+
+// TestHostReuse 는 빌드한 exe 를 여러 번 실행해 상주 프로세스가 재사용되는지 봅니다.
+func TestHostReuse(t *testing.T) {
+	exe := os.Getenv("POPDOCK_EXE")
+	if exe == "" {
+		t.Skip("POPDOCK_EXE 가 없습니다")
+	}
+	dir := t.TempDir()
+	cfg := &Config{path: filepath.Join(dir, "config.json")}
+	for _, name := range []string{"one", "two", "three"} {
+		g := &cfg.Groups[cfg.EnsureGroup(name)]
+		for _, p := range []string{"notepad.exe", "cmd.exe", "mspaint.exe", "calc.exe", "control.exe"} {
+			g.AddItem(Item{Name: p, Path: `C:\Windows\System32\` + p})
+		}
+	}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "log.txt")
+	run := func(args ...string) *exec.Cmd {
+		c := exec.Command(exe, args...)
+		c.Env = append(os.Environ(), "POPDOCK_CONFIG="+cfg.path, "POPDOCK_LOG="+log)
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	host := run("--group", "one")
+	time.Sleep(3 * time.Second)
+	for _, g := range []string{"two", "three", "two"} {
+		c := run("--group", g)
+		done := make(chan error, 1)
+		go func() { done <- c.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("두 번째 실행이 요청만 넘기고 끝나야 합니다")
+		}
+		time.Sleep(700 * time.Millisecond)
+	}
+	// Esc 로 닫히는지(숨겨지는지) 확인합니다.
+	hwnd, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(utf16p("PopDockPopup"))), 0)
+	visible := func() bool { r, _, _ := user32.NewProc("IsWindowVisible").Call(hwnd); return r != 0 }
+	run("--group", "one").Wait()
+	time.Sleep(300 * time.Millisecond)
+	if !visible() {
+		t.Error("팝업이 보여야 합니다")
+	}
+	pPostMessageW.Call(hwnd, wmKeyDown, vkEscape, 0)
+	time.Sleep(200 * time.Millisecond)
+	if visible() {
+		t.Error("Esc 를 누르면 닫혀야 합니다")
+	}
+	run("--quit").Wait()
+	if err := host.Wait(); err != nil {
+		t.Fatalf("host: %v", err)
+	}
+	b, _ := os.ReadFile(log)
+	t.Logf("\n%s", b)
+	if n := strings.Count(string(b), "shown"); n != 5 {
+		t.Fatalf("팝업 표시 횟수 %d, 기대값 5", n)
+	}
+	if strings.Contains(string(b), "jump list:") {
+		t.Fatal("점프 목록 등록 오류")
+	}
+}

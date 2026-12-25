@@ -10,9 +10,15 @@ import (
 
 func showMessage(title, text string) { fmt.Fprintf(os.Stderr, "%s: %s\n", title, text) }
 
-func runPopup(*Config, *Group, func()) error {
+func openPopup(cfgPath, group, task string) error {
 	return errors.New(T("err_windows_only"))
 }
+
+func runTask(task, group, cfgPath string, cfg *Config) error { return openPopup("", "", "") }
+
+func launchItem(Item) bool { return false }
+
+func quitHost() {}
 
 func makeShortcut(string, string, string) (string, error) {
 	return "", errors.New(T("err_windows_only_short"))

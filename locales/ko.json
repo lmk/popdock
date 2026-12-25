@@ -1,7 +1,7 @@
 {
   "_name": "한국어",
 
-  "usage": "사용법:\n  popdock.exe --group <그룹이름>\n  popdock.exe --make-shortcut <그룹이름> [--icon game|<.ico 경로>]\n  popdock.exe --about",
+  "usage": "사용법:\n  popdock.exe --group <그룹이름>\n  popdock.exe --make-shortcut <그룹이름> [--icon game|<.ico 경로>]\n  popdock.exe --quit\n  popdock.exe --about",
 
   "default_group": "기본",
   "empty_hint": "우클릭 → 파일 추가 (또는 끌어다 놓기)",
@@ -15,6 +15,7 @@
   "menu_language": "언어 (Language)",
   "menu_lang_auto": "자동 (시스템 언어)",
   "menu_about": "PopDock 소개...",
+  "menu_quit": "PopDock 종료 (상주 해제)",
   "menu_close": "닫기 (Esc)",
 
   "filter_all": "모든 파일 (*.*)",
@@ -33,6 +34,7 @@
   "err_icon_prepare": "아이콘 준비 실패: %s",
   "err_shortcut": "바로가기 생성 실패: %s",
   "err_group_empty": "그룹 이름이 비어 있습니다",
+  "err_item_gone": "목록에서 찾을 수 없는 항목입니다. 삭제되었거나 경로가 바뀌었습니다.",
   "err_launch": "실행하지 못했습니다:\n%s",
   "err_save": "설정을 저장하지 못했습니다:\n%s",
   "err_class": "창 클래스 등록 실패: %v",

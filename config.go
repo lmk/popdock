@@ -92,6 +92,17 @@ func (c *Config) EnsureGroup(name string) int {
 	return len(c.Groups) - 1
 }
 
+// groupOrDefault 는 이름이 비어 있으면 첫 그룹(없으면 "기본")의 이름을 돌려줍니다.
+func (c *Config) groupOrDefault(name string) string {
+	if name = strings.TrimSpace(name); name != "" {
+		return name
+	}
+	if len(c.Groups) > 0 {
+		return c.Groups[0].Name
+	}
+	return T("default_group")
+}
+
 // AddItem 은 항목을 끝에 추가합니다. 같은 경로가 이미 있으면 false 입니다.
 func (g *Group) AddItem(it Item) bool {
 	for _, e := range g.Items {

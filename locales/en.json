@@ -1,7 +1,7 @@
 {
   "_name": "English",
 
-  "usage": "Usage:\n  popdock.exe --group <group name>\n  popdock.exe --make-shortcut <group name> [--icon game|<.ico path>]\n  popdock.exe --about",
+  "usage": "Usage:\n  popdock.exe --group <group name>\n  popdock.exe --make-shortcut <group name> [--icon game|<.ico path>]\n  popdock.exe --quit\n  popdock.exe --about",
 
   "default_group": "Default",
   "empty_hint": "Right-click → Add files (or drag & drop)",
@@ -15,6 +15,7 @@
   "menu_language": "Language",
   "menu_lang_auto": "Auto (system language)",
   "menu_about": "About PopDock...",
+  "menu_quit": "Quit PopDock (stop background process)",
   "menu_close": "Close (Esc)",
 
   "filter_all": "All files (*.*)",
@@ -33,6 +34,7 @@
   "err_icon_prepare": "Failed to prepare the icon: %s",
   "err_shortcut": "Failed to create the shortcut: %s",
   "err_group_empty": "The group name is empty",
+  "err_item_gone": "This item is no longer in the list. It was removed or its path changed.",
   "err_launch": "Failed to launch:\n%s",
   "err_save": "Failed to save the settings:\n%s",
   "err_class": "Failed to register the window class: %v",
