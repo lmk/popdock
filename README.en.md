@@ -2,75 +2,110 @@
 
 [한국어](README.md) | **English**
 
-A Windows launcher: click an icon pinned to the taskbar and a **vertical menu (app list)** opens right above it.
-It is a single Go executable (about 2.5 MB) and needs no runtime to be installed.
+A Windows launcher that keeps many programs behind a single taskbar icon.
+Click the icon and your program list opens right above it.
 
-## Usage
+- Nothing to install. All you need is `popdock.exe`.
+- Make as many icons as you like, such as "Games" and "Work".
 
-1. Run `popdock.exe --make-shortcut Games` → creates `%APPDATA%\PopDock\shortcuts\Games.lnk`
-2. Drag that `.lnk` onto the taskbar to pin it
-3. **Left-click** the pinned icon → app list popup / **right-click** → Jump List (apps + settings and info)
-   - **Drag & drop** files (.exe, .lnk, folders, etc.) onto the popup to add items (clicking Explorer closes the popup, so turn on right-click → `Pin mode` first)
-   - Click an item: launches it and closes the popup / click outside or press Esc: closes it
-   - Right-click inside the popup: remove, move up/down, add files, pin mode, edit the config file (e.g. to rename items), **choose language**, **About PopDock**
-   - Arrow keys + Enter and mouse-wheel scrolling are supported
+## Getting started
 
-A group named `게임`, `Game` or `Games` automatically gets the built-in gamepad-on-a-folder icon (`assets/game.ico`).
-For other groups, use `--make-shortcut Work --icon game` or `--icon C:\path\my.ico`.
-(The icon can be regenerated with `tools/genicon.py`.)
+**1. Get the file**
+Open the latest `build` under [Actions](https://github.com/lmk/popdock/actions), download `popdock-windows` (GitHub sign-in required), and unzip it.
+Put `popdock.exe` in a folder where it **will stay** (e.g. `C:\PopDock`). If you move it later, you will have to make the icons again.
 
-To create more groups, just run `--make-shortcut Work` again with a different name.
-
-Config file: `%APPDATA%\PopDock\config.json` (set the `POPDOCK_CONFIG` environment variable to change the path)
-
-## Left-click popup and right-click Jump List
-
-| | Left-click | Right-click |
-|---|---|---|
-| Contents | The full app list of the group | Up to 10 apps from the top (Windows default) + add files, edit config, language, start with Windows, about, quit |
-| Drawn by | PopDock (dark design, drag & drop) | The Windows shell |
-
-- The first click starts a **background process**; after that PopDock only re-shows a hidden window, so it opens quickly. To stop it, use `Quit PopDock` in the Jump List or `popdock.exe --quit`.
-- **Start with Windows (optional, off by default):** turn on `Start with Windows` in the right-click menu to start the background process at sign-in without a window, so the first click after boot is fast too. It is registered in the current user's `Run` registry key; if you move the exe to another folder, turn it off and on again.
-- **Run `--quit` before replacing the exe with a new version.** The file is locked while PopDock is running.
-- The number of Jump List entries depends on Windows settings and screen size; extra entries are cut from the bottom. Move your favorites to the top.
-- The Jump List is registered and refreshed when the popup opens. Entries removed from the Jump List stay in the config file and may reappear at the next refresh.
-- **Shortcuts created with 0.1.0 must be re-created and pinned again.** The Jump List needs a per-group identifier (AppUserModelID).
-- For troubleshooting, set the `POPDOCK_LOG` environment variable to a file path to record display times and errors.
-
-## About / Version
-
-- In the popup, choose **right-click → `About PopDock...`** to see the name, version, and GitHub URL. Press `Yes` to open the GitHub page.
-- From the command line, `popdock.exe --about` (or `--version`) shows the same information.
-- Program info: PopDock / version is `version` in `about.go` (currently 0.3.0) / https://github.com/lmk/popdock
-
-## Language
-
-Korean and English are supported. By default PopDock **follows the system language** (English unless the system is Korean). Change it from **right-click → `Language`** in the popup; the choice is saved in the config file.
-
-```json
-{ "language": "auto" }   // "auto" (default) | "ko" | "en"
-```
-
-Language packs are JSON files in the `locales/` folder (embedded into the exe at build time). To add a new language:
-
-1. Copy `locales/en.json` to `locales/<language code>.json` (e.g. `ja.json`) and translate the values. Keep format verbs such as `%s` / `%v` and `\n` as they are.
-2. Set `"_name"` to the language name shown in the menu (e.g. `"日本語"`).
-3. Rebuild — it appears in the Language menu automatically. `go test ./...` checks for missing keys and mismatched format verbs.
-
-## Build
+**2. Make an icon**
+Open that folder in File Explorer, type `cmd` in the address bar, and press Enter. In the black window, type:
 
 ```
+popdock.exe --make-shortcut Games
+```
+
+Use any name in place of `Games`. If it contains spaces, put it in quotes: `"My tools"`.
+
+**3. Pin it to the taskbar**
+The folder containing the shortcut opens automatically. Drag the shortcut onto the taskbar.
+
+**4. Add programs**
+Click the pinned icon, then **right-click → Add files...** in the window that opens and pick your programs. That's it.
+
+> To make more icons, repeat steps 2–4 with another name.
+
+## Using PopDock
+
+| I want to... | How |
+|---|---|
+| Run a program | **Left-click** the icon → click it in the list |
+| Quick launch, settings | **Right-click** the icon (shows about 10 from the top) |
+| Close the list | Click outside or press `Esc` |
+| Add a program | Right-click in the list → `Add files...` |
+| Add by drag & drop | Right-click in the list → turn on `Pin mode`, then drop files on it |
+| Remove or reorder | Right-click a program in the list → `Remove from list` / `Move up` / `Move down` |
+| Rename | Right-click → `Edit config file (Notepad)`, change `name`, and save |
+| Make the first click after boot fast | Right-click → `Start with Windows` |
+| Change the language | Right-click → `Language` |
+| Check the version | Right-click → `About PopDock...` |
+| Quit completely | Right-click the icon → `Quit PopDock` |
+
+## FAQ
+
+**Right-clicking the icon doesn't show my programs.**
+Left-click it once, then right-click again. If the icon was made with 0.1.0, unpin it and repeat steps 2–3.
+
+**The right-click list shows only some of my programs.**
+Windows limits the number. Move your favorites to the top. Left-click shows everything.
+
+**Windows says the file is in use when I update it.**
+PopDock keeps running in the background so it can open quickly. Right-click the icon → `Quit PopDock`, then replace the file.
+
+**I moved the exe to another folder.**
+Repeat steps 2–3. If you use Start with Windows, turn it off and on again. Your program lists are kept.
+
+**I want a different icon image.**
+Make it with `popdock.exe --make-shortcut Work --icon C:\path\my.ico`. `--icon game` is the built-in gamepad image, applied automatically when the name is `Game` or `Games`.
+
+---
+
+## For developers
+
+### Command-line options
+
+| Option | Description |
+|---|---|
+| `--make-shortcut <name>` | Create a shortcut to pin to the taskbar |
+| `--icon game\|<.ico path>` | Set the shortcut icon (with `--make-shortcut`) |
+| `--group <name>` | Open that list |
+| `--background` | Start in the background without a window |
+| `--quit` | Stop the background process |
+| `--about`, `--version` | Program info |
+
+### File locations
+
+- Config: `%APPDATA%\PopDock\config.json` (override with the `POPDOCK_CONFIG` environment variable)
+- Shortcuts: `%APPDATA%\PopDock\shortcuts\`
+- Start with Windows: registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+- Log: written when the `POPDOCK_LOG` environment variable is set to a file path
+
+### Build
+
+Requires Go 1.22 or later. The output is `dist/popdock.exe`.
+
+```
+build.bat         # Windows
 ./build.sh        # Linux / macOS / Git Bash
-build.bat         # Windows (double-click from cmd is fine)
-# Output: dist/popdock.exe (requires Go 1.22+)
 ```
 
-To set the version at build time, add `-ldflags "-X main.version=1.2.3"` (the default is `version` in `about.go`).
+Change the version in `version` in `about.go`. The game icon can be regenerated with `tools/genicon.py`.
 
-If you don't have Go, download the `popdock-windows` artifact produced by the GitHub Actions `build` workflow.
+### Adding a language
 
-## Known limitations / needs verification
+1. Copy `locales/en.json` to `locales/<language code>.json` (e.g. `ja.json`) and translate it. Keep `%s`, `%v`, and `\n` as they are.
+2. Set `"_name"` to the language name shown in the menu.
+3. Run `go test ./...` to check for missing entries, then rebuild.
 
-- Jump List registration and shortcuts are tested automatically on Windows in CI, but how they look on a real taskbar still needs verification.
-- Drag-to-reorder, a rename UI, and a group management UI are planned for later versions.
+### How it works and limitations
+
+- The first process stays in the background and reuses its window and icons. Later launches just pass a request to it and exit.
+- The right-click list is a Windows Jump List, separated by a per-group AppUserModelID. It is refreshed when the left-click window opens.
+- Entries removed from the Jump List stay in the config and may reappear at the next refresh.
+- There is no drag-to-reorder, rename screen, or group management screen yet.
