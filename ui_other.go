@@ -20,6 +20,8 @@ func launchItem(Item) bool { return false }
 
 func quitHost() {}
 
+func setProcessIdentity() {}
+
 func autostartEnabled() bool { return false }
 
 func makeShortcut(string, string, string) (string, error) {

@@ -30,6 +30,7 @@ var (
 	pSendMessageTimeoutW      = user32.NewProc("SendMessageTimeoutW")
 	pAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
 	pGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
+	pSetProcessAppID          = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
 	pRtlMoveMemory            = kernel32.NewProc("RtlMoveMemory")
 )
 
@@ -57,6 +58,12 @@ type request struct {
 	Started int64  // 프로세스 생성 시각(ms)
 }
 
+// setProcessIdentity 는 이 프로세스가 특정 그룹(바로가기)이 아니라 PopDock 자체로 보이게 합니다.
+// 지정하지 않으면 실행한 바로가기의 AppUserModelID 를 물려받습니다.
+func setProcessIdentity() {
+	pSetProcessAppID.Call(uintptr(unsafe.Pointer(utf16p("lmk.PopDock"))))
+}
+
 func processStartMs() int64 {
 	var c, e, k, u windows.Filetime
 	if err := windows.GetProcessTimes(windows.CurrentProcess(), &c, &e, &k, &u); err != nil {
@@ -71,7 +78,7 @@ func findHost() uintptr {
 }
 
 // sendToHost 는 이미 떠 있는 호스트에 요청을 넘깁니다. 호스트가 없거나 응답이 없으면 false 입니다.
-func sendToHost(data []byte) bool {
+func sendToHost(data []byte, timeoutMs uintptr) bool {
 	h := findHost()
 	if h == 0 {
 		return false
@@ -84,7 +91,7 @@ func sendToHost(data []byte) bool {
 	cds := copyDataStruct{Data: copyMagic, Size: uint32(len(data)), Ptr: uintptr(unsafe.Pointer(&data[0]))}
 	var res uintptr
 	r, _, _ := pSendMessageTimeoutW.Call(h, wmCopyData, 0, uintptr(unsafe.Pointer(&cds)),
-		0x2, 2000, uintptr(unsafe.Pointer(&res))) // SMTO_ABORTIFHUNG
+		0x2, timeoutMs, uintptr(unsafe.Pointer(&res))) // SMTO_ABORTIFHUNG
 	runtime.KeepAlive(data)
 	return r != 0 && res == 1
 }
@@ -100,15 +107,16 @@ func openPopup(cfgPath, group, task string) error {
 	if err != nil {
 		return err
 	}
-	if sendToHost(data) {
+	if sendToHost(data, 2000) {
 		return nil
 	}
 	_, err = windows.CreateMutex(nil, false, utf16p(`Local\PopDockHost`))
 	if err == windows.ERROR_ALREADY_EXISTS {
 		// 다른 프로세스가 막 호스트로 시작하는 중입니다. 창이 생길 때까지 잠시 기다립니다.
-		for i := 0; i < 40; i++ {
+		// 두 번째 프로세스가 오래 남지 않도록 전체 대기 시간을 제한합니다.
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
 			time.Sleep(50 * time.Millisecond)
-			if sendToHost(data) {
+			if sendToHost(data, 500) {
 				return nil
 			}
 		}

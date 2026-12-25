@@ -21,6 +21,7 @@ import (
 var gameIcon []byte
 
 func main() {
+	setProcessIdentity()
 	SetLang(ResolveLang("")) // 설정을 읽기 전까지는 시스템 언어
 
 	cfgPath, pathErr := ConfigPath()

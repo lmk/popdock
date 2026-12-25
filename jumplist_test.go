@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -50,5 +53,33 @@ func TestPickVisible(t *testing.T) {
 	got := pickVisible(jumpItems(g), map[string]bool{itemID(g.Items[1]): true}, 2)
 	if len(got) != 2 || got[0].Title != "a" || got[1].Title != "c" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// 소개 창의 버전과 exe 파일 정보의 버전이 어긋나지 않게 합니다.
+func TestVersionInfoMatches(t *testing.T) {
+	data, err := os.ReadFile("versioninfo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		StringFileInfo struct{ FileVersion, ProductVersion string }
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.StringFileInfo.FileVersion != version || v.StringFileInfo.ProductVersion != version {
+		t.Errorf("versioninfo.json %+v, about.go %s", v.StringFileInfo, version)
+	}
+	syso, err := os.ReadFile("rsrc_windows_amd64.syso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []byte
+	for _, c := range []byte(version) {
+		want = append(want, c, 0)
+	}
+	if !bytes.Contains(syso, want) {
+		t.Error("rsrc_windows_amd64.syso 를 다시 만들어야 합니다")
 	}
 }

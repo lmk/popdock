@@ -348,3 +348,84 @@ func TestJumpIcons(t *testing.T) {
 		}
 	}
 }
+
+// TestSingleProcessFromShortcuts 는 작업표시줄처럼 그룹별 바로가기를 셸로 실행해도
+// 프로세스가 하나만 남는지 봅니다.
+func TestSingleProcessFromShortcuts(t *testing.T) {
+	exe := os.Getenv("POPDOCK_EXE")
+	if exe == "" {
+		t.Skip("POPDOCK_EXE 가 없습니다")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	comInit()
+	dir := t.TempDir()
+	t.Setenv("POPDOCK_CONFIG", filepath.Join(dir, "config.json"))
+	log := filepath.Join(dir, "log.txt")
+	t.Setenv("POPDOCK_LOG", log)
+
+	count := func() int {
+		out, err := exec.Command("tasklist", "/fi", "imagename eq popdock.exe", "/fo", "csv", "/nh").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(strings.ToLower(string(out)), "popdock.exe")
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("시작 전 프로세스 %d개", n)
+	}
+	defer func() {
+		exec.Command(exe, "--quit").Run()
+		time.Sleep(500 * time.Millisecond)
+		if n := count(); n != 0 {
+			t.Errorf("종료 후 프로세스 %d개", n)
+		}
+	}()
+	var links []string
+	for _, g := range []string{"게임", "업무"} {
+		l, err := newLink(exe, joinArgs([]string{"--group", g}), exe, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := setStringProp(l, &pkeyAppID, appID(g)); err != nil {
+			t.Fatal(err)
+		}
+		pf, err := l.query(iidPersistFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lnk := filepath.Join(dir, g+".lnk")
+		if err := pf.call(6, uintptr(unsafe.Pointer(utf16p(lnk))), 1); err != nil {
+			t.Fatal(err)
+		}
+		pf.release()
+		l.release()
+		links = append(links, lnk)
+	}
+	open := func(lnk string) {
+		if !launchItem(Item{Path: lnk}) {
+			t.Fatal("바로가기 실행 실패")
+		}
+	}
+	// 상주가 없는 상태에서 거의 동시에 실행한 뒤, 번갈아 몇 번 더 누릅니다.
+	open(links[0])
+	open(links[1])
+	time.Sleep(3 * time.Second)
+	if n := count(); n != 1 {
+		t.Errorf("동시 실행 후 프로세스 %d개", n)
+	}
+	for i := 0; i < 4; i++ {
+		open(links[i%2])
+		time.Sleep(time.Second)
+		if n := count(); n != 1 {
+			t.Errorf("%d번째 클릭 후 프로세스 %d개", i+1, n)
+		}
+	}
+	b, _ := os.ReadFile(log)
+	t.Logf("\n%s", b)
+
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", "(Get-Item -LiteralPath '"+exe+"').VersionInfo.FileDescription").Output()
+	if err != nil || strings.TrimSpace(string(out)) != appName {
+		t.Errorf("파일 설명 %q %v", out, err)
+	}
+}
