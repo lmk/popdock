@@ -606,6 +606,7 @@ const (
 	cmdClose    = 7
 	cmdAbout    = 8
 	cmdLangAuto = 9
+	cmdAuto     = 10
 	cmdLangBase = 100 // cmdLangBase + i : langCodes[i]
 )
 
@@ -687,6 +688,11 @@ func (p *popup) contextMenu(idx int) {
 	pAppendMenuW.Call(menu, mfSeparator, 0, 0)
 
 	appendMenu(menu, mfPopup, p.newLanguageMenu(), T("menu_language"))
+	autoFlag := uintptr(mfString)
+	if autostartEnabled() {
+		autoFlag |= mfChecked
+	}
+	add(autoFlag, cmdAuto, T("menu_autostart"))
 	add(mfString, cmdAbout, T("menu_about"))
 	add(mfString, cmdClose, T("menu_close"))
 
@@ -713,6 +719,14 @@ func (p *popup) contextMenu(idx int) {
 		showAbout(p.hwnd)
 		p.menuOpen = false
 		pSetForegroundWindow.Call(p.hwnd)
+		return
+	case cmd == cmdAuto:
+		if err := setAutostart(!autostartEnabled()); err != nil {
+			showError(T("err_autostart", err.Error()))
+		}
+		for i := range p.cfg.Groups {
+			refreshJumpList(&p.cfg.Groups[i])
+		}
 		return
 	case cmd >= cmdLangAuto:
 		p.applyLanguage(cmd)

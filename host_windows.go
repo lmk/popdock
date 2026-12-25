@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -50,7 +51,7 @@ type copyDataStruct struct {
 type request struct {
 	Config  string
 	Group   string
-	Task    string // "", "add", "language"
+	Task    string // "", "add", "language", "background"(팝업 없이 준비만)
 	X, Y    int32  // 누른 순간의 커서 위치
 	Started int64  // 프로세스 생성 시각(ms)
 }
@@ -294,6 +295,14 @@ func (p *popup) handle(req request) {
 		return
 	}
 	SetLang(ResolveLang(cfg.Language))
+	if req.Task == "background" {
+		p.prepare(cfg)
+		for i := range cfg.Groups {
+			refreshJumpList(&cfg.Groups[i])
+		}
+		debugf("background ready")
+		return
+	}
 	name := cfg.groupOrDefault(req.Group)
 	key := strings.ToLower(name)
 
@@ -313,6 +322,7 @@ func (p *popup) handle(req request) {
 	p.show(cfg, name, point{req.X, req.Y})
 	debugf("shown %q %dms after process start", name, time.Now().UnixMilli()-req.Started)
 	refreshJumpList(p.group)
+	p.prepare(cfg)
 
 	switch req.Task {
 	case "add":
@@ -322,11 +332,35 @@ func (p *popup) handle(req request) {
 	}
 }
 
+// prepare 는 모든 그룹의 아이콘을 미리 읽어 둡니다.
+func (p *popup) prepare(cfg *Config) {
+	for _, g := range cfg.Groups {
+		for _, it := range g.Items {
+			p.icons.get(it.Path, p.hwnd)
+		}
+	}
+}
+
 // runTask 는 점프 목록의 설정/정보 항목을 처리합니다.
 func runTask(task, group, cfgPath string, cfg *Config) error {
 	switch task {
 	case "about":
 		showAbout(0)
+	case "autostart":
+		on := !autostartEnabled()
+		if err := setAutostart(on); err != nil {
+			return errors.New(T("err_autostart", err.Error()))
+		}
+		if h := findHost(); h != 0 { // 점프 목록의 켜기/끄기 문구를 바꿉니다.
+			if err := openPopup(cfgPath, group, "background"); err != nil {
+				return err
+			}
+		}
+		if on {
+			showMessage(appName, T("autostart_on"))
+		} else {
+			showMessage(appName, T("autostart_off"))
+		}
 	case "quit":
 		quitHost()
 	case "edit":

@@ -14,6 +14,9 @@
   "menu_edit": "Edit config file (Notepad)",
   "menu_language": "Language",
   "menu_lang_auto": "Auto (system language)",
+  "menu_autostart": "Start with Windows",
+  "menu_autostart_on": "Turn on Start with Windows",
+  "menu_autostart_off": "Turn off Start with Windows",
   "menu_about": "About PopDock...",
   "menu_quit": "Quit PopDock (stop background process)",
   "menu_close": "Close (Esc)",
@@ -29,6 +32,10 @@
 
   "shortcut_created": "Shortcut created.\n\n%s\n\nDrag this file onto the taskbar to pin it.",
 
+  "autostart_on": "PopDock will now start with Windows.\n(It runs in the background without opening a window.)",
+  "autostart_off": "Start with Windows is turned off.",
+
+  "err_autostart": "Failed to change the startup setting:\n%s",
   "err_config_path": "Cannot determine the config path: %s",
   "err_config_read": "Cannot read the config file:\n%s\n\n%s",
   "err_icon_prepare": "Failed to prepare the icon: %s",

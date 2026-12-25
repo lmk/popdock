@@ -27,10 +27,11 @@ Config file: `%APPDATA%\PopDock\config.json` (set the `POPDOCK_CONFIG` environme
 
 | | Left-click | Right-click |
 |---|---|---|
-| Contents | The full app list of the group | Up to 10 apps from the top (Windows default) + add files, edit config, language, about, quit |
+| Contents | The full app list of the group | Up to 10 apps from the top (Windows default) + add files, edit config, language, start with Windows, about, quit |
 | Drawn by | PopDock (dark design, drag & drop) | The Windows shell |
 
 - The first click starts a **background process**; after that PopDock only re-shows a hidden window, so it opens quickly. To stop it, use `Quit PopDock` in the Jump List or `popdock.exe --quit`.
+- **Start with Windows (optional, off by default):** turn on `Start with Windows` in the right-click menu to start the background process at sign-in without a window, so the first click after boot is fast too. It is registered in the current user's `Run` registry key; if you move the exe to another folder, turn it off and on again.
 - **Run `--quit` before replacing the exe with a new version.** The file is locked while PopDock is running.
 - The number of Jump List entries depends on Windows settings and screen size; extra entries are cut from the bottom. Move your favorites to the top.
 - The Jump List is registered and refreshed when the popup opens. Entries removed from the Jump List stay in the config file and may reappear at the next refresh.
@@ -41,7 +42,7 @@ Config file: `%APPDATA%\PopDock\config.json` (set the `POPDOCK_CONFIG` environme
 
 - In the popup, choose **right-click → `About PopDock...`** to see the name, version, and GitHub URL. Press `Yes` to open the GitHub page.
 - From the command line, `popdock.exe --about` (or `--version`) shows the same information.
-- Program info: PopDock / version is `version` in `about.go` (currently 0.2.0) / https://github.com/lmk/popdock
+- Program info: PopDock / version is `version` in `about.go` (currently 0.3.0) / https://github.com/lmk/popdock
 
 ## Language
 

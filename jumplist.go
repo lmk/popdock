@@ -62,10 +62,15 @@ func jumpTasks(g *Group) []jumpEntry {
 	task := func(key, name string) jumpEntry {
 		return jumpEntry{Title: T(key), Args: []string{"--group", g.Name, "--task", name}}
 	}
+	auto := "menu_autostart_on"
+	if autostartEnabled() {
+		auto = "menu_autostart_off"
+	}
 	return []jumpEntry{
 		task("menu_add", "add"),
 		task("menu_edit", "edit"),
 		task("menu_language", "language"),
+		task(auto, "autostart"),
 		task("menu_about", "about"),
 		{Separator: true},
 		task("menu_quit", "quit"),
@@ -89,5 +94,5 @@ func pickVisible(items []jumpEntry, removed map[string]bool, limit int) []jumpEn
 
 // jumpSignature 는 점프 목록 내용이 바뀌었는지 비교하기 위한 값입니다.
 func jumpSignature(g *Group) string {
-	return fmt.Sprintf("%s|%q|%q", curLang, g.Name, g.Items)
+	return fmt.Sprintf("%s|%v|%q|%q", curLang, autostartEnabled(), g.Name, g.Items)
 }

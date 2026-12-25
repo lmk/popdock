@@ -20,6 +20,8 @@ func launchItem(Item) bool { return false }
 
 func quitHost() {}
 
+func autostartEnabled() bool { return false }
+
 func makeShortcut(string, string, string) (string, error) {
 	return "", errors.New(T("err_windows_only_short"))
 }

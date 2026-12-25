@@ -37,8 +37,9 @@ func main() {
 	group := fs.String("group", "", "")
 	mk := fs.String("make-shortcut", "", "")
 	icon := fs.String("icon", "", "")
-	open := fs.String("open", "", "") // 점프 목록: 항목 실행(itemID)
-	task := fs.String("task", "", "") // 점프 목록: add, edit, language, about, quit
+	open := fs.String("open", "", "")              // 점프 목록: 항목 실행(itemID)
+	task := fs.String("task", "", "")              // 점프 목록: add, edit, language, autostart, about, quit
+	background := fs.Bool("background", false, "") // 팝업 없이 상주만 시작(자동 실행용)
 	quit := fs.Bool("quit", false, "")
 	about := fs.Bool("about", false, "")
 	ver := fs.Bool("version", false, "")
@@ -89,6 +90,8 @@ func main() {
 			fail(T("err_item_gone"))
 		}
 		launchItem(*it)
+	case *background:
+		err = openPopup(cfgPath, "", "background")
 	case *task != "":
 		err = runTask(*task, *group, cfgPath, cfg)
 	default:

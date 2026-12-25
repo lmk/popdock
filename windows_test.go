@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // 실제 윈도우에서만 확인할 수 있는 셸 연동 테스트입니다(CI 의 windows-latest 에서 실행).
@@ -168,5 +169,86 @@ func TestHostReuse(t *testing.T) {
 	}
 	if strings.Contains(string(b), "jump list:") {
 		t.Fatal("점프 목록 등록 오류")
+	}
+}
+
+func TestAutostartToggle(t *testing.T) {
+	if autostartEnabled() {
+		t.Skip("이미 켜져 있어 사용자 설정을 건드리지 않습니다")
+	}
+	defer setAutostart(false)
+	if err := setAutostart(true); err != nil {
+		t.Fatal(err)
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	got, _, _ := k.GetStringValue(appName)
+	if want, _ := autostartCommand(); !autostartEnabled() || got != want {
+		t.Fatalf("등록값 %q, 기대값 %q", got, want)
+	}
+	// 작업 관리자에서 끈 상태를 흉내 냅니다.
+	a, _, err := registry.CreateKey(registry.CURRENT_USER, approvedKey, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if err := a.SetBinaryValue(appName, []byte{3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if autostartEnabled() {
+		t.Fatal("작업 관리자에서 끄면 꺼짐으로 보여야 합니다")
+	}
+	if err := setAutostart(true); err != nil || !autostartEnabled() {
+		t.Fatalf("다시 켜기 실패: %v", err)
+	}
+	if err := setAutostart(false); err != nil || autostartEnabled() {
+		t.Fatalf("끄기 실패: %v", err)
+	}
+}
+
+// TestBackgroundStart 는 자동 실행처럼 시작하면 창 없이 준비만 하는지 봅니다.
+func TestBackgroundStart(t *testing.T) {
+	exe := os.Getenv("POPDOCK_EXE")
+	if exe == "" {
+		t.Skip("POPDOCK_EXE 가 없습니다")
+	}
+	dir := t.TempDir()
+	cfg := &Config{path: filepath.Join(dir, "config.json")}
+	cfg.Groups = []Group{{Name: "one", Items: []Item{{Name: "n", Path: `C:\Windows\System32\notepad.exe`}}}}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "log.txt")
+	command := func(args ...string) *exec.Cmd {
+		c := exec.Command(exe, args...)
+		c.Env = append(os.Environ(), "POPDOCK_CONFIG="+cfg.path, "POPDOCK_LOG="+log)
+		return c
+	}
+	host := command("--background")
+	if err := host.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	hwnd, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(utf16p("PopDockPopup"))), 0)
+	visible := func() bool { r, _, _ := user32.NewProc("IsWindowVisible").Call(hwnd); return r != 0 }
+	if hwnd == 0 || visible() {
+		t.Errorf("창 없이 상주해야 합니다 (hwnd=%x)", hwnd)
+	}
+	command("--group", "one").Run()
+	time.Sleep(300 * time.Millisecond)
+	if !visible() {
+		t.Error("첫 클릭에 팝업이 보여야 합니다")
+	}
+	command("--quit").Run()
+	if err := host.Wait(); err != nil {
+		t.Errorf("host: %v", err)
+	}
+	b, _ := os.ReadFile(log)
+	t.Logf("\n%s", b)
+	if strings.Contains(string(b), "jump list:") {
+		t.Error("점프 목록 등록 오류")
 	}
 }
