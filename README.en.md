@@ -68,6 +68,8 @@ Make it with `popdock.exe --make-shortcut Work --icon C:\path\my.ico`. `--icon g
 
 ## For developers
 
+A more detailed guide is available in Korean: [DEVELOPMENT.md](DEVELOPMENT.md)
+
 ### Command-line options
 
 | Option | Description |
