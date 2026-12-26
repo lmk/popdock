@@ -4,7 +4,7 @@
   "usage": "사용법:\n  popdock.exe --group <그룹이름>\n  popdock.exe --make-shortcut <그룹이름> [--icon game|<.ico 경로>]\n  popdock.exe --quit\n  popdock.exe --about",
 
   "default_group": "기본",
-  "empty_hint": "우클릭 → 파일 추가 (또는 끌어다 놓기)",
+  "empty_hint": "우클릭 → 파일 추가 (끌어다 놓기는 고정 모드)",
 
   "menu_remove": "목록에서 삭제",
   "menu_up": "위로 이동",
