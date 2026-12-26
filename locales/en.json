@@ -4,7 +4,7 @@
   "usage": "Usage:\n  popdock.exe --group <group name>\n  popdock.exe --make-shortcut <group name> [--icon game|<.ico path>]\n  popdock.exe --quit\n  popdock.exe --about",
 
   "default_group": "Default",
-  "empty_hint": "Right-click → Add files (or drag & drop)",
+  "empty_hint": "Right-click → Add files (drag needs pin mode)",
 
   "menu_remove": "Remove from list",
   "menu_up": "Move up",

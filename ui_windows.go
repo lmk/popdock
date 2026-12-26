@@ -229,6 +229,7 @@ type popup struct {
 	tracking bool
 	visible  bool
 	menuOpen bool // 메뉴/대화상자가 떠 있는 동안은 포커스를 잃어도 닫지 않음
+	busy     bool // 요청 처리 중. 메뉴가 떠 있는 동안 들어온 요청은 끝난 뒤 처리합니다.
 	pinned   bool // 고정 모드: 포커스를 잃어도 닫지 않음 (Esc 로만 닫힘)
 	start    time.Time
 	closedAt map[string]int64 // 그룹(소문자) → 마지막으로 닫힌 시각(ms)
@@ -416,14 +417,49 @@ func (p *popup) show(cfg *Config, name string, anchor point) {
 }
 
 // close 는 창을 숨깁니다. 다음에 빨리 띄우기 위해 없애지는 않습니다.
-func (p *popup) close() {
+func (p *popup) close() { p.hide(false) }
+
+// hide 는 창을 숨깁니다. toggle 이면 같은 아이콘을 다시 누른 클릭으로 보고,
+// 곧이어 도착하는 열기 요청을 무시할 수 있게 닫힌 시각을 남깁니다.
+func (p *popup) hide(toggle bool) {
 	if !p.visible {
 		return
 	}
 	p.visible = false
-	p.closedAt[strings.ToLower(p.group.Name)] = time.Now().UnixMilli()
+	key := strings.ToLower(p.group.Name)
+	if toggle {
+		p.closedAt[key] = time.Now().UnixMilli()
+	} else {
+		delete(p.closedAt, key)
+	}
 	pKillTimer.Call(p.hwnd, timerClose)
 	pShowWindow.Call(p.hwnd, 0) // SW_HIDE
+}
+
+// toggleClick 은 포커스를 잃은 순간의 커서가 이 팝업을 연 아이콘 근처이거나
+// 작업표시줄 위에 있으면 true 입니다. 바깥을 눌러 닫은 뒤 바로 다시 여는 클릭과 구분합니다.
+func (p *popup) toggleClick() bool {
+	var pt point
+	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	dx, dy := int(pt.X-p.anchor.X), int(pt.Y-p.anchor.Y)
+	lim := p.s(72)
+	if dx*dx+dy*dy <= lim*lim {
+		return true
+	}
+	h, _, _ := pMonitorFromPoint.Call(uintptr(uint32(pt.X))|uintptr(uint32(pt.Y))<<32, monitorNearest)
+	mi := monitorInfo{Size: uint32(unsafe.Sizeof(monitorInfo{}))}
+	pGetMonitorInfoW.Call(h, uintptr(unsafe.Pointer(&mi)))
+	inMon := pt.X >= mi.Monitor.Left && pt.X < mi.Monitor.Right && pt.Y >= mi.Monitor.Top && pt.Y < mi.Monitor.Bottom
+	inWork := pt.X >= mi.Work.Left && pt.X < mi.Work.Right && pt.Y >= mi.Work.Top && pt.Y < mi.Work.Bottom
+	return inMon && !inWork
+}
+
+// endMenu 는 메뉴나 대화상자가 끝났음을 알리고, 그동안 미뤄 둔 요청을 처리하게 합니다.
+func (p *popup) endMenu() {
+	p.menuOpen = false
+	if hostHwnd != 0 {
+		pPostMessageW.Call(hostHwnd, wmRequest, 0, 0)
+	}
 }
 
 func (p *popup) launch(i int) {
@@ -545,7 +581,7 @@ func (p *popup) pickFiles() []string {
 	ofn.StructSize = uint32(unsafe.Sizeof(ofn))
 	p.menuOpen = true
 	r, _, _ := pGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
-	p.menuOpen = false
+	p.endMenu()
 	pSetForegroundWindow.Call(p.hwnd)
 	if r == 0 {
 		return nil
@@ -641,7 +677,7 @@ func (p *popup) track(menu uintptr) int {
 	pSetForegroundWindow.Call(p.hwnd)
 	cmd, _, _ := pTrackPopupMenu.Call(menu, tpmRightButton|tpmReturnCmd,
 		uintptr(pt.X), uintptr(pt.Y), 0, p.hwnd, 0)
-	p.menuOpen = false
+	p.endMenu()
 	pPostMessageW.Call(p.hwnd, wmNull, 0, 0)
 	return int(cmd)
 }
@@ -717,7 +753,7 @@ func (p *popup) contextMenu(idx int) {
 	case cmd == cmdAbout:
 		p.menuOpen = true
 		showAbout(p.hwnd)
-		p.menuOpen = false
+		p.endMenu()
 		pSetForegroundWindow.Call(p.hwnd)
 		return
 	case cmd == cmdAuto:
@@ -766,7 +802,7 @@ func wndProc(hwnd, m, wp, lp uintptr) uintptr {
 		return 0
 	case wmActivate:
 		if loword(wp) == 0 && !p.menuOpen && !p.pinned { // WA_INACTIVE
-			p.close()
+			p.hide(p.toggleClick())
 		}
 		return 0
 	case wmTimer:
@@ -816,13 +852,13 @@ func wndProc(hwnd, m, wp, lp uintptr) uintptr {
 			p.close()
 		case vkDown:
 			if n > 0 {
-				p.hover = (p.hover + 1) % n
+				p.hover = nextHover(p.hover, n, 1)
 				p.ensureVisible(p.hover)
 				pInvalidateRect.Call(hwnd, 0, 0)
 			}
 		case vkUp:
 			if n > 0 {
-				p.hover = (p.hover - 1 + n) % n
+				p.hover = nextHover(p.hover, n, -1)
 				p.ensureVisible(p.hover)
 				pInvalidateRect.Call(hwnd, 0, 0)
 			}

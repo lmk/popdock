@@ -292,8 +292,8 @@ func makeShortcut(group, cfgDir, iconPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	group = strings.TrimSpace(strings.NewReplacer(`"`, "", "'", "", `\`, "", "/", "", ":", "", "*", "", "?", "", "<", "", ">", "", "|", "").Replace(group))
-	if group == "" {
+	launch, file, err := shortcutNames(group)
+	if err != nil {
 		return "", errors.New(T("err_group_empty"))
 	}
 	dir := filepath.Join(cfgDir, "shortcuts")
@@ -304,12 +304,12 @@ func makeShortcut(group, cfgDir, iconPath string) (string, error) {
 		iconPath = exe
 	}
 	comInit()
-	l, err := newLink(exe, joinArgs([]string{"--group", group}), iconPath, 0)
+	l, err := newLink(exe, joinArgs([]string{"--group", launch}), iconPath, 0)
 	if err != nil {
 		return "", err
 	}
 	defer l.release()
-	if err := setStringProp(l, &pkeyAppID, appID(group)); err != nil {
+	if err := setStringProp(l, &pkeyAppID, appID(launch)); err != nil {
 		return "", err
 	}
 	pf, err := l.query(iidPersistFile)
@@ -317,10 +317,17 @@ func makeShortcut(group, cfgDir, iconPath string) (string, error) {
 		return "", err
 	}
 	defer pf.release()
-	lnk := filepath.Join(dir, group+".lnk")
+	lnk := filepath.Join(dir, file+".lnk")
 	if err := pf.call(6, uintptr(unsafe.Pointer(utf16p(lnk))), 1); err != nil {
 		return "", err
 	}
-	exec.Command("explorer.exe", "/select,"+lnk).Start()
+	revealInExplorer(lnk)
 	return lnk, nil
+}
+
+// revealInExplorer 는 탐색기에서 파일을 선택합니다. 경로에 공백이 있어도 되도록 따옴표로 감쌉니다.
+func revealInExplorer(path string) {
+	cmd := exec.Command("explorer.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + path + `"`}
+	_ = cmd.Start()
 }

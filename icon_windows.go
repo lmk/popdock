@@ -89,23 +89,12 @@ func iconToICO(h uintptr) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	hasAlpha := false
-	for i := 3; i < len(px); i += 4 {
-		if px[i] != 0 {
-			hasAlpha = true
-			break
-		}
-	}
-	if !hasAlpha { // 알파가 없는 옛 형식: 마스크에서 투명도를 만듭니다.
+	if iconNeedsMask(px) { // 알파가 없거나 전부 불투명하면 마스크에서 투명도를 만듭니다.
 		mask, err := read(ii.Mask)
 		if err != nil {
 			return nil, err
 		}
-		for i := 0; i < len(px); i += 4 {
-			if mask[i] == 0 {
-				px[i+3] = 255
-			}
-		}
+		applyMaskAlpha(px, mask)
 	}
 
 	andMask := make([]byte, int((w+31)/32*4)*int(hgt))

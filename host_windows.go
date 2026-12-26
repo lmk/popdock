@@ -153,11 +153,13 @@ type iconCache struct {
 // get 은 준비된 아이콘을 돌려줍니다. 아직 없으면 읽기를 예약하고 0 을 돌려줍니다.
 func (c *iconCache) get(path string, notify uintptr) uintptr {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if h, ok := c.m[path]; ok {
+		c.mu.Unlock()
 		return h
 	}
 	c.m[path] = 0
+	c.mu.Unlock()
+	// 잠금을 놓은 뒤에 보냅니다. 채널이 가득 차도 작업 스레드가 캐시 잠금을 기다리지 않습니다.
 	jobs <- func() {
 		h := loadIcon(path)
 		c.mu.Lock()
@@ -180,19 +182,50 @@ func loadIcon(path string) uintptr {
 	return fi.Icon
 }
 
-var jumpDone = map[string]string{} // appID → 마지막으로 등록한 내용
+var (
+	jumpMu      sync.Mutex
+	jumpDone    = map[string]string{} // appID → 마지막으로 성공한 내용
+	jumpPending = map[string]string{} // appID → 등록 중인 내용
+)
 
 // refreshJumpList 는 내용이 바뀌었을 때만 점프 목록을 다시 등록합니다.
+// 등록에 실패하면 성공으로 기록하지 않아, 다음 기회에 다시 시도합니다.
 func refreshJumpList(cfg *Config, g *Group) {
 	id, sig := appID(g.Name), jumpSignature(g)
-	if jumpDone[id] == sig {
+	jumpMu.Lock()
+	if jumpDone[id] == sig || jumpPending[id] == sig {
+		jumpMu.Unlock()
 		return
 	}
-	jumpDone[id] = sig
+	jumpPending[id] = sig
+	jumpMu.Unlock()
 	iconDir := filepath.Join(filepath.Dir(cfg.path), "icons")
 	name, items, tasks := g.Name, jumpItems(g), jumpTasks(g)
 	jobs <- func() {
-		if err := updateJumpList(id, name, iconDir, items, tasks); err != nil {
+		err := updateJumpList(id, name, iconDir, items, tasks)
+		jumpMu.Lock()
+		if jumpPending[id] == sig {
+			delete(jumpPending, id)
+		}
+		if err != nil {
+			debugf("jump list: %v", err)
+		} else {
+			jumpDone[id] = sig
+		}
+		jumpMu.Unlock()
+	}
+}
+
+// refreshJumpListsNow 는 상주 프로세스 없이 모든 그룹의 점프 목록을 바로 다시 등록합니다.
+func refreshJumpListsNow(cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	comInit()
+	iconDir := filepath.Join(filepath.Dir(cfg.path), "icons")
+	for i := range cfg.Groups {
+		g := &cfg.Groups[i]
+		if err := updateJumpList(appID(g.Name), g.Name, iconDir, jumpItems(g), jumpTasks(g)); err != nil {
 			debugf("jump list: %v", err)
 		}
 	}
@@ -280,11 +313,7 @@ func hostProc(hwnd, m, wp, lp uintptr) uintptr {
 		pPostMessageW.Call(hwnd, wmRequest, 0, 0)
 		return 1
 	case wmRequest:
-		for len(pending) > 0 {
-			req := pending[0]
-			pending = pending[1:]
-			pp.handle(req)
-		}
+		drainRequests()
 		return 0
 	case wmClose:
 		pPostQuitMessage.Call(0)
@@ -294,11 +323,28 @@ func hostProc(hwnd, m, wp, lp uintptr) uintptr {
 	return r
 }
 
+// drainRequests 는 대기 중인 요청을 처리합니다. 메뉴나 대화상자가 떠 있으면 그대로 두고,
+// 끝난 뒤 다시 호출됩니다.
+func drainRequests() {
+	if pp == nil || pp.busy || pp.menuOpen {
+		return
+	}
+	pp.busy = true
+	defer func() {
+		pp.busy = false
+		if !pp.menuOpen && len(pending) > 0 && hostHwnd != 0 {
+			pPostMessageW.Call(hostHwnd, wmRequest, 0, 0)
+		}
+	}()
+	for !pp.menuOpen && len(pending) > 0 {
+		req := pending[0]
+		pending = pending[1:]
+		pp.handle(req)
+	}
+}
+
 // handle 은 요청 하나를 처리합니다.
 func (p *popup) handle(req request) {
-	if p.menuOpen {
-		return // 메뉴나 대화상자를 먼저 닫아야 합니다.
-	}
 	cfg, err := LoadConfig(req.Config) // 메모장으로 고친 내용이 바로 반영되도록 매번 읽습니다.
 	if err != nil {
 		showMessage(appName, T("err_config_read", req.Config, err.Error()))
@@ -321,8 +367,8 @@ func (p *popup) handle(req request) {
 			p.close() // 고정 모드에서 아이콘을 다시 누른 경우
 			return
 		}
-		// 팝업이 떠 있을 때 아이콘을 누르면 포커스를 잃어 먼저 닫힌 뒤 요청이 옵니다.
-		// 이때는 다시 열지 않습니다(토글). 실행 지연에 영향받지 않게 프로세스 생성 시각으로 비교합니다.
+		// 같은 아이콘을 다시 눌러 닫힌 경우에만 시각이 남습니다. Esc 나 바깥 클릭 뒤에는
+		// 바로 다시 열 수 있습니다. 실행 지연에 영향받지 않게 프로세스 생성 시각으로 비교합니다.
 		if t, ok := p.closedAt[key]; ok && req.Started-t < 400 {
 			delete(p.closedAt, key)
 			return
@@ -361,10 +407,13 @@ func runTask(task, group, cfgPath string, cfg *Config) error {
 		if err := setAutostart(on); err != nil {
 			return errors.New(T("err_autostart", err.Error()))
 		}
-		if h := findHost(); h != 0 { // 점프 목록의 켜기/끄기 문구를 바꿉니다.
+		// 점프 목록의 켜기/끄기 문구를 바꿉니다. 상주가 없어도 목록은 갱신합니다.
+		if h := findHost(); h != 0 {
 			if err := openPopup(cfgPath, group, "background"); err != nil {
 				return err
 			}
+		} else {
+			refreshJumpListsNow(cfg)
 		}
 		if on {
 			showMessage(appName, T("autostart_on"))
