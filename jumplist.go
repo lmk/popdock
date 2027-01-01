@@ -62,24 +62,14 @@ func jumpItems(g *Group) []jumpEntry {
 	return out
 }
 
-// jumpTasks 는 설정/정보 메뉴입니다.
+// jumpTasks 는 실행 항목 아래에 붙는 설정 메뉴입니다. 실행 항목이 돋보이도록 하나만 두고,
+// 누르면 설정 메뉴(popup.settingsMenu)가 열립니다.
 func jumpTasks(g *Group) []jumpEntry {
-	task := func(key, name string) jumpEntry {
-		return jumpEntry{Title: T(key), Args: []string{"--group", g.Name, "--task", name}, MenuIcon: name}
-	}
-	auto := "menu_autostart_on"
-	if autostartEnabled() {
-		auto = "menu_autostart_off"
-	}
-	return []jumpEntry{
-		task("menu_add", "add"),
-		task("menu_edit", "edit"),
-		task("menu_language", "language"),
-		task(auto, "autostart"),
-		task("menu_about", "about"),
-		{Separator: true},
-		task("menu_quit", "quit"),
-	}
+	return []jumpEntry{{
+		Title:    T("menu_settings"),
+		Args:     []string{"--group", g.Name, "--task", "settings"},
+		MenuIcon: "settings",
+	}}
 }
 
 // pickVisible 은 사용자가 점프 목록에서 지운 항목을 빼고 최대 limit 개까지 고릅니다.
@@ -99,5 +89,5 @@ func pickVisible(items []jumpEntry, removed map[string]bool, limit int) []jumpEn
 
 // jumpSignature 는 점프 목록 내용이 바뀌었는지 비교하기 위한 값입니다.
 func jumpSignature(g *Group) string {
-	return fmt.Sprintf("%s|%v|%q|%q", curLang, autostartEnabled(), g.Name, g.Items)
+	return fmt.Sprintf("%s|%q|%q", curLang, g.Name, g.Items)
 }

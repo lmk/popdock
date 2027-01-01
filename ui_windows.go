@@ -643,6 +643,7 @@ const (
 	cmdAbout    = 8
 	cmdLangAuto = 9
 	cmdAuto     = 10
+	cmdQuit     = 11
 	cmdLangBase = 100 // cmdLangBase + i : langCodes[i]
 )
 
@@ -690,11 +691,53 @@ func (p *popup) applyLanguage(cmd int) {
 	}
 }
 
-// languageMenu 는 언어 메뉴만 따로 띄웁니다(점프 목록에서 사용).
-func (p *popup) languageMenu() {
-	menu := p.newLanguageMenu()
+// toggleAutostart 는 윈도우 시작 시 자동 실행을 켜거나 끕니다.
+func toggleAutostart() {
+	if err := setAutostart(!autostartEnabled()); err != nil {
+		showError(T("err_autostart", err.Error()))
+	}
+}
+
+func autostartFlag() uintptr {
+	if autostartEnabled() {
+		return mfString | mfChecked
+	}
+	return mfString
+}
+
+// settingsMenu 는 점프 목록의 "PopDock 설정..." 을 눌렀을 때 팝업 없이 설정 메뉴만 띄웁니다.
+func (p *popup) settingsMenu() {
+	menu, _, _ := pCreatePopupMenu.Call()
 	defer pDestroyMenu.Call(menu)
-	p.applyLanguage(p.track(menu))
+	appendMenu(menu, mfString, cmdAdd, T("menu_add"))
+	appendMenu(menu, mfString, cmdEdit, T("menu_edit"))
+	pAppendMenuW.Call(menu, mfSeparator, 0, 0)
+	appendMenu(menu, mfPopup, p.newLanguageMenu(), T("menu_language"))
+	appendMenu(menu, autostartFlag(), cmdAuto, T("menu_autostart"))
+	appendMenu(menu, mfString, cmdAbout, T("menu_about"))
+	pAppendMenuW.Call(menu, mfSeparator, 0, 0)
+	appendMenu(menu, mfString, cmdQuit, T("menu_quit"))
+
+	switch cmd := p.track(menu); cmd {
+	case 0:
+	case cmdAdd:
+		p.show(p.cfg, p.group.Name, p.anchor) // 추가한 결과가 바로 보이도록 팝업을 엽니다.
+		p.addPaths(p.pickFiles())
+	case cmdEdit:
+		if err := editConfig(p.cfg); err != nil {
+			showError(T("err_save", err.Error()))
+		}
+	case cmdAuto:
+		toggleAutostart()
+	case cmdAbout:
+		p.menuOpen = true
+		showAbout(0)
+		p.endMenu()
+	case cmdQuit:
+		pPostQuitMessage.Call(0)
+	default:
+		p.applyLanguage(cmd)
+	}
 }
 
 func (p *popup) contextMenu(idx int) {
@@ -724,11 +767,7 @@ func (p *popup) contextMenu(idx int) {
 	pAppendMenuW.Call(menu, mfSeparator, 0, 0)
 
 	appendMenu(menu, mfPopup, p.newLanguageMenu(), T("menu_language"))
-	autoFlag := uintptr(mfString)
-	if autostartEnabled() {
-		autoFlag |= mfChecked
-	}
-	add(autoFlag, cmdAuto, T("menu_autostart"))
+	add(autostartFlag(), cmdAuto, T("menu_autostart"))
 	add(mfString, cmdAbout, T("menu_about"))
 	add(mfString, cmdClose, T("menu_close"))
 
@@ -757,12 +796,7 @@ func (p *popup) contextMenu(idx int) {
 		pSetForegroundWindow.Call(p.hwnd)
 		return
 	case cmd == cmdAuto:
-		if err := setAutostart(!autostartEnabled()); err != nil {
-			showError(T("err_autostart", err.Error()))
-		}
-		for i := range p.cfg.Groups {
-			refreshJumpList(p.cfg, &p.cfg.Groups[i])
-		}
+		toggleAutostart()
 		return
 	case cmd >= cmdLangAuto:
 		p.applyLanguage(cmd)

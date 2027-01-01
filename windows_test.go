@@ -93,8 +93,8 @@ func TestJumpListRegistered(t *testing.T) {
 					n++
 				}
 			}
-			if !bytes.Contains(b, utf16le(T("menu_about"))) {
-				t.Fatal("소개 항목이 없습니다")
+			if !bytes.Contains(b, utf16le(T("menu_settings"))) {
+				t.Fatal("설정 항목이 없습니다")
 			}
 			t.Logf("점프 목록에 등록된 실행 항목: %d개", n)
 			return
@@ -241,6 +241,27 @@ func TestBackgroundStart(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if !visible() {
 		t.Error("첫 클릭에 팝업이 보여야 합니다")
+	}
+	// 점프 목록의 "PopDock 설정...": 팝업은 닫고 메뉴만 엽니다.
+	menuVisible := func() bool {
+		h, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(utf16p("#32768"))), 0)
+		r, _, _ := user32.NewProc("IsWindowVisible").Call(h)
+		return h != 0 && r != 0
+	}
+	command("--group", "one", "--task", "settings").Run()
+	time.Sleep(500 * time.Millisecond)
+	if visible() || !menuVisible() {
+		t.Errorf("설정 메뉴만 보여야 합니다 (팝업 %v, 메뉴 %v)", visible(), menuVisible())
+	}
+	pPostMessageW.Call(hwnd, 0x1F, 0, 0) // WM_CANCELMODE
+	time.Sleep(300 * time.Millisecond)
+	if menuVisible() {
+		t.Error("취소하면 메뉴가 닫혀야 합니다")
+	}
+	command("--group", "one").Run()
+	time.Sleep(300 * time.Millisecond)
+	if !visible() {
+		t.Error("설정 메뉴를 닫은 뒤에도 팝업이 열려야 합니다")
 	}
 	command("--quit").Run()
 	if err := host.Wait(); err != nil {

@@ -35,7 +35,11 @@ func TestFindItemSurvivesReorder(t *testing.T) {
 
 // 모든 설정 항목에는 내장 아이콘이 있어야 합니다.
 func TestTasksHaveIcons(t *testing.T) {
-	for _, e := range jumpTasks(&Group{Name: "g"}) {
+	tasks := jumpTasks(&Group{Name: "g"})
+	if len(tasks) != 1 {
+		t.Errorf("점프 목록의 설정 항목은 하나여야 합니다: %d개", len(tasks))
+	}
+	for _, e := range tasks {
 		if e.Separator {
 			continue
 		}

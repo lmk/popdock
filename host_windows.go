@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -53,7 +52,7 @@ type copyDataStruct struct {
 type request struct {
 	Config  string
 	Group   string
-	Task    string // "", "add", "language", "background"(팝업 없이 준비만)
+	Task    string // "", "settings"(설정 메뉴), "background"(팝업 없이 준비만)
 	X, Y    int32  // 누른 순간의 커서 위치
 	Started int64  // 프로세스 생성 시각(ms)
 }
@@ -216,21 +215,6 @@ func refreshJumpList(cfg *Config, g *Group) {
 	}
 }
 
-// refreshJumpListsNow 는 상주 프로세스 없이 모든 그룹의 점프 목록을 바로 다시 등록합니다.
-func refreshJumpListsNow(cfg *Config) {
-	if cfg == nil {
-		return
-	}
-	comInit()
-	iconDir := filepath.Join(filepath.Dir(cfg.path), "icons")
-	for i := range cfg.Groups {
-		g := &cfg.Groups[i]
-		if err := updateJumpList(appID(g.Name), g.Name, iconDir, jumpItems(g), jumpTasks(g)); err != nil {
-			debugf("jump list: %v", err)
-		}
-	}
-}
-
 // debugf 는 환경변수 POPDOCK_LOG 에 지정한 파일에 기록합니다(문제 확인용).
 func debugf(format string, args ...any) {
 	p := os.Getenv("POPDOCK_LOG")
@@ -362,6 +346,15 @@ func (p *popup) handle(req request) {
 	name := cfg.groupOrDefault(req.Group)
 	key := strings.ToLower(name)
 
+	if req.Task == "settings" {
+		p.close()
+		p.cfg, p.group = cfg, &cfg.Groups[cfg.EnsureGroup(name)]
+		p.anchor = point{req.X, req.Y}
+		refreshJumpList(cfg, p.group)
+		p.settingsMenu()
+		return
+	}
+
 	if req.Task == "" {
 		if p.visible && strings.EqualFold(p.group.Name, name) {
 			p.close() // 고정 모드에서 아이콘을 다시 누른 경우
@@ -379,13 +372,6 @@ func (p *popup) handle(req request) {
 	debugf("shown %q %dms after process start", name, time.Now().UnixMilli()-req.Started)
 	refreshJumpList(cfg, p.group)
 	p.prepare(cfg)
-
-	switch req.Task {
-	case "add":
-		p.addPaths(p.pickFiles())
-	case "language":
-		p.languageMenu()
-	}
 }
 
 // prepare 는 모든 그룹의 아이콘을 미리 읽어 둡니다.
@@ -395,41 +381,6 @@ func (p *popup) prepare(cfg *Config) {
 			p.icons.get(it.Path, p.hwnd)
 		}
 	}
-}
-
-// runTask 는 점프 목록의 설정/정보 항목을 처리합니다.
-func runTask(task, group, cfgPath string, cfg *Config) error {
-	switch task {
-	case "about":
-		showAbout(0)
-	case "autostart":
-		on := !autostartEnabled()
-		if err := setAutostart(on); err != nil {
-			return errors.New(T("err_autostart", err.Error()))
-		}
-		// 점프 목록의 켜기/끄기 문구를 바꿉니다. 상주가 없어도 목록은 갱신합니다.
-		if h := findHost(); h != 0 {
-			if err := openPopup(cfgPath, group, "background"); err != nil {
-				return err
-			}
-		} else {
-			refreshJumpListsNow(cfg)
-		}
-		if on {
-			showMessage(appName, T("autostart_on"))
-		} else {
-			showMessage(appName, T("autostart_off"))
-		}
-	case "quit":
-		quitHost()
-	case "edit":
-		return editConfig(cfg)
-	case "add", "language":
-		return openPopup(cfgPath, group, task)
-	default:
-		showMessage(appName, T("usage"))
-	}
-	return nil
 }
 
 // editConfig 는 설정 파일을 메모장으로 엽니다. 파일이 없으면 먼저 만듭니다.

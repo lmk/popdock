@@ -39,7 +39,7 @@ func main() {
 	mk := fs.String("make-shortcut", "", "")
 	icon := fs.String("icon", "", "")
 	open := fs.String("open", "", "")              // 점프 목록: 항목 실행(itemID)
-	task := fs.String("task", "", "")              // 점프 목록: add, edit, language, autostart, about, quit
+	task := fs.String("task", "", "")              // 점프 목록: settings
 	background := fs.Bool("background", false, "") // 팝업 없이 상주만 시작(자동 실행용)
 	quit := fs.Bool("quit", false, "")
 	about := fs.Bool("about", false, "")
@@ -74,12 +74,12 @@ func main() {
 		return
 	}
 
-	// 설정 파일이 깨져 있어도 "설정 파일 편집"으로 고칠 수 있어야 합니다.
-	if cfgErr != nil && *task != "edit" {
-		fail(T("err_config_read", cfgPath, cfgErr.Error()))
-	}
-	if cfg == nil {
-		cfg = &Config{path: cfgPath}
+	if cfgErr != nil {
+		showMessage(appName, T("err_config_read", cfgPath, cfgErr.Error()))
+		if *task != "" { // 설정을 누른 경우에는 바로 고칠 수 있게 파일을 엽니다.
+			_ = editConfig(&Config{path: cfgPath})
+		}
+		os.Exit(1)
 	}
 
 	var err error
@@ -94,7 +94,8 @@ func main() {
 	case *background:
 		err = openPopup(cfgPath, "", "background")
 	case *task != "":
-		err = runTask(*task, *group, cfgPath, cfg)
+		// 이전 버전이 등록한 목록(add, edit 등)을 눌러도 설정 메뉴를 엽니다.
+		err = openPopup(cfgPath, *group, "settings")
 	default:
 		err = openPopup(cfgPath, *group, "")
 	}

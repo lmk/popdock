@@ -42,10 +42,11 @@ Click the pinned icon, then **right-click → Add files...** in the window that 
 | Add by drag & drop | Right-click in the list → turn on `Pin mode`, then drop files on it |
 | Remove or reorder | Right-click a program in the list → `Remove from list` / `Move up` / `Move down` |
 | Rename | Right-click → `Edit config file (Notepad)`, change `name`, and save |
-| Make the first click after boot fast | Right-click → `Start with Windows` |
-| Change the language | Right-click → `Language` |
-| Check the version | Right-click → `About PopDock...` |
-| Quit completely | Right-click the icon → `Quit PopDock` |
+| Open the settings menu | Right-click the icon → `PopDock settings...` |
+| Make the first click after boot fast | Settings menu → `Start with Windows` |
+| Change the language | Settings menu → `Language` |
+| Check the version | Settings menu → `About PopDock...` |
+| Quit completely | Settings menu → `Quit PopDock` |
 
 ## FAQ
 
@@ -56,7 +57,7 @@ Left-click it once, then right-click again. If the icon was made with 0.1.0, unp
 Windows limits the number. Move your favorites to the top. Left-click shows everything.
 
 **Windows says the file is in use when I update it.**
-PopDock keeps running in the background so it can open quickly. Right-click the icon → `Quit PopDock`, then replace the file.
+PopDock keeps running in the background so it can open quickly. Right-click the icon → `PopDock settings...` → `Quit PopDock`, then replace the file.
 
 **I moved the exe to another folder.**
 Repeat steps 2–3. If you use Start with Windows, turn it off and on again. Your program lists are kept.

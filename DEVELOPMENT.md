@@ -88,7 +88,8 @@ go test -count=1 -v ./...
 
 윈도우 셸이 그리는 메뉴라서 PopDock 은 내용을 미리 등록만 합니다. 팝업을 열거나 설정을 바꿀 때, 내용이 달라졌으면 다시 등록합니다.
 
-- 항목을 누르면 셸이 `popdock.exe --group 게임 --open <itemID>` 또는 `--task <이름>` 을 실행합니다.
+- 항목을 누르면 셸이 `popdock.exe --group 게임 --open <itemID>` 또는 `--task settings` 를 실행합니다.
+- 설정 항목은 `PopDock 설정...` 하나만 등록합니다. 누르면 상주 프로세스가 팝업 없이 설정 메뉴(`settingsMenu`)를 띄웁니다.
 - `itemID` 는 경로와 인자의 해시입니다. 순서가 바뀌어도 같은 항목을 가리킵니다.
 - 실행 항목은 윈도우가 정한 개수(기본 10개)까지만 넣습니다.
 - 윈도우의 최근 항목 표시 설정이 꺼져 있으면 사용자 카테고리가 거부됩니다. 이때는 "작업" 영역에 넣습니다.
@@ -113,7 +114,7 @@ go test -count=1 -v ./...
 | `--quit` | 상주 종료 |
 | `--about`, `--version` | 프로그램 정보 |
 | `--open <itemID>` | 내부용: 점프 목록에서 항목 실행 |
-| `--task <이름>` | 내부용: `add`, `edit`, `language`, `autostart`, `about`, `quit` |
+| `--task settings` | 내부용: 점프 목록에서 설정 메뉴 열기 |
 
 ## 저장 위치
 
@@ -179,12 +180,13 @@ dist\popdock.exe --group 테스트
 
 화면에 나오는 문구는 코드에 직접 쓰지 않고 모든 언어팩에 키를 추가한 뒤 `T("키")` 로 씁니다.
 
-### 우클릭 목록에 설정 항목 추가
+### 설정 메뉴에 항목 추가
 
-1. `jumplist.go` 의 `jumpTasks` 에 항목을 추가합니다.
-2. `host_windows.go` 의 `runTask` 에서 처리합니다. 팝업 창이 필요하면 `openPopup` 으로 넘기고 `handle` 에서 처리합니다.
-3. 언어팩에 문구를, `tools/genuiicons.py` 에 같은 이름의 아이콘을 추가합니다.
-4. 팝업 안에서도 쓰려면 `ui_windows.go` 의 `contextMenu` 에도 추가합니다.
+1. `ui_windows.go` 에 `cmd...` 번호를 추가하고 `settingsMenu` 에서 항목을 넣고 처리합니다.
+2. 팝업 안 우클릭 메뉴에도 필요하면 `contextMenu` 에 추가합니다.
+3. 모든 언어팩에 문구를 추가합니다.
+
+점프 목록은 실행 항목이 중심이므로 `jumpTasks` 에는 항목을 늘리지 않습니다.
 
 ### 아이콘 다시 만들기
 
